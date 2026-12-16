@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Painel de fiscalização</title>
+<meta name="description" content="Painel de acompanhamento de licitações e contratos do Estado do RJ. Lê uma planilha do Google Sheets e mostra a fila de triagem por alertas, prazos críticos, valor em risco por órgão e município, e o andamento dos dossiês. Funciona no celular e no computador. Também chamado de dash de fiscalização.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+html{color-scheme:light dark}
+/* Layout: cabeçalho de status, faixa de 4 indicadores, depois fila de triagem ao lado dos prazos, e valor em risco ao lado do andamento dos dossiês. */
+:root{
+  --bg:#f2f5f7; --surface:#ffffff; --ink:#14202b; --ink2:#4b5b69; --line:#dce3e9; --track:#e8eef2;
+  --accent:#0e6a6a; --accent-ink:#ffffff; --accent-soft:#d9eded;
+  --crit:#b3291a; --crit-bg:#fbe4e0; --warn:#8f5700; --warn-bg:#fbedd0; --ok:#256b45; --ok-bg:#dff1e6;
+  --font:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0d1418; --surface:#151e24; --ink:#e7eef2; --ink2:#a0b1bd; --line:#26333c; --track:#1f2c34;
+  --accent:#4db3b0; --accent-ink:#06191a; --accent-soft:#163a3b;
+  --crit:#ff8a78; --crit-bg:#3d1f1b; --warn:#eeb457; --warn-bg:#3a2c10; --ok:#74cd98; --ok-bg:#173324; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#0d1418; --surface:#151e24; --ink:#e7eef2; --ink2:#a0b1bd; --line:#26333c; --track:#1f2c34;
+  --accent:#4db3b0; --accent-ink:#06191a; --accent-soft:#163a3b;
+  --crit:#ff8a78; --crit-bg:#3d1f1b; --warn:#eeb457; --warn-bg:#3a2c10; --ok:#74cd98; --ok-bg:#173324; color-scheme:dark}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 var(--font);padding-block:20px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1200px;margin:0 auto;display:grid;gap:16px}
+h1,h2{margin:0;font-weight:600;text-wrap:balance}
+h1{font-size:22px;letter-spacing:-.01em}
+h2{font-size:15px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--ink2)}
+a{color:var(--accent)}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-end;justify-content:space-between}
+.top .sub{color:var(--ink2);margin-top:2px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px 12px;min-height:36px;text-decoration:none;color:var(--ink);display:inline-flex;align-items:center}
+.btn:hover{border-color:var(--accent)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+
+.status{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.dot{width:9px;height:9px;border-radius:50%;margin-top:6px;flex:none;background:var(--ink2)}
+.status[data-mode="live"] .dot{background:var(--ok)}
+.status[data-mode="snapshot"] .dot,.status[data-mode="error"] .dot{background:var(--warn)}
+.status p{margin:0;min-width:0}
+.banner{padding:10px 14px;border-radius:8px;background:var(--warn-bg);color:var(--warn)}
+.banner[hidden]{display:none}
+
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.kpi{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px 16px;min-width:0}
+.kpi .l{color:var(--ink2);font-size:12px;letter-spacing:.04em;text-transform:uppercase}
+.kpi .v{white-space:nowrap;font:500 28px/1.15 var(--mono);margin-top:4px;font-variant-numeric:tabular-nums}
+.kpi .s{color:var(--ink2);font-size:12px;margin-top:2px}
+.kpi.alert .v{color:var(--crit)}
+
+.grid{display:grid;gap:16px;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0;display:flex;flex-direction:column;gap:12px}
+.ph{display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:baseline}
+.ph .n{color:var(--ink2);font-size:12px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1px solid var(--line);background:transparent;border-radius:999px;padding:5px 11px;min-height:32px}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.chk{display:inline-flex;gap:6px;align-items:center;color:var(--ink2);font-size:13px;min-height:32px}
+
+.list{display:grid;gap:0;margin:0;padding:0;list-style:none;max-height:640px;overflow:auto}
+.row{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:4px 14px;padding:12px 0;border-top:1px solid var(--line);align-items:start}
+.row:first-child{border-top:0}
+.score{display:grid;gap:5px}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;width:max-content}
+.pill .num{font:500 13px var(--mono)}
+.sev-alta{background:var(--crit-bg);color:var(--crit)}
+.sev-media{background:var(--warn-bg);color:var(--warn)}
+.sev-baixa{background:var(--ok-bg);color:var(--ok)}
+.meter{height:4px;border-radius:2px;background:var(--track);overflow:hidden}
+.meter i{display:block;height:100%;background:currentColor}
+.m-alta{color:var(--crit)}.m-media{color:var(--warn)}.m-baixa{color:var(--ok)}
+.grid2{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
+.who{min-width:0}
+.who b{font-weight:600;overflow-wrap:anywhere}
+.who .o{color:var(--ink2);font-size:13px;overflow-wrap:anywhere}
+.who .m{color:var(--ink2);font-size:12px;margin-top:2px}
+.rv{text-align:right;display:grid;gap:4px;justify-items:end}
+.rv .money{font:500 14px var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tag{font-size:11px;border:1px solid var(--line);border-radius:4px;padding:1px 6px;color:var(--ink2);white-space:nowrap}
+.tag.ex{border-style:dashed}
+.empty{color:var(--ink2);padding:18px 0;text-align:center}
+
+.ev{display:grid;grid-template-columns:58px minmax(0,1fr) auto;gap:12px;padding:11px 0;border-top:1px solid var(--line);align-items:center}
+.ev:first-child{border-top:0}
+.date{font:500 18px/1.1 var(--mono);text-align:center}
+.date small{display:block;font:400 11px var(--font);color:var(--ink2);text-transform:uppercase;letter-spacing:.04em;margin-top:2px}
+.ev .t{font-weight:600}
+.ev .d{color:var(--ink2);font-size:13px;overflow-wrap:anywhere}
+.when{border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;white-space:nowrap}
+.u0{background:var(--crit-bg);color:var(--crit)} .u1{background:var(--warn-bg);color:var(--warn)} .u2{background:var(--track);color:var(--ink2)}
+
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;background:transparent;padding:6px 12px;min-height:34px}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.bars{display:grid;gap:10px}
+.bar{display:grid;grid-template-columns:minmax(0,11rem) minmax(0,1fr) 5.6rem;gap:10px;align-items:center}
+.bar .lab{overflow-wrap:anywhere;font-size:13px}
+.trk{height:12px;background:var(--track);border-radius:2px 6px 6px 2px;overflow:hidden}
+.trk i{display:block;height:100%;background:var(--accent);border-radius:0 6px 6px 0;min-width:2px}
+.bar .val{text-align:right;font:500 13px var(--mono);font-variant-numeric:tabular-nums}
+.bar:hover .trk i,.bar:focus-visible .trk i{filter:brightness(1.15)}
+
+.flow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.step{border:1px solid var(--line);border-radius:6px;padding:10px;min-width:0}
+.step .c{font:500 24px/1.1 var(--mono)}
+.step .n{font-size:12px;color:var(--ink2);margin-top:2px}
+.step .r{font:400 12px var(--mono);color:var(--ink2);margin-top:6px}
+.step .trk{margin-top:8px;height:6px}
+.sub-h{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink2);margin:6px 0 0}
+
+#tip{position:fixed;z-index:50;pointer-events:none;background:var(--ink);color:var(--bg);padding:6px 9px;border-radius:6px;font-size:12px;max-width:260px;display:none}
+.foot{color:var(--ink2);font-size:12px}
+
+@media (max-width:900px){.grid,.grid2{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px){
+  .row{grid-template-columns:72px minmax(0,1fr)}
+  .rv{grid-column:2;text-align:left;justify-items:start;grid-auto-flow:column;gap:10px;align-items:center;justify-content:start}
+  .bar{grid-template-columns:minmax(0,1fr) 5.4rem}
+  .bar .lab{grid-column:1 / -1}
+  .flow{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kpi .v{font-size:21px}
+}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Painel de fiscalização</h1>
+      <div class="sub">Licitações e contratos do Estado do RJ, lidos da planilha de casos</div>
+    </div>
+    <div class="tools">
+      <button class="btn primary" id="refresh" type="button">Atualizar</button>
+      <a class="btn" id="sheetlink" target="_blank" rel="noopener">Abrir planilha</a>
+    </div>
+  </header>
+
+  <div class="status" id="status" data-mode="snapshot" role="status">
+    <span class="dot" aria-hidden="true"></span>
+    <p id="statustext">Carregando…</p>
+  </div>
+  <div class="banner" id="exbanner" hidden></div>
+
+  <section class="kpis" id="kpis" aria-label="Resumo"></section>
+
+  <div class="grid">
+    <section class="panel" aria-labelledby="h-triagem">
+      <div class="ph"><h2 id="h-triagem">Fila de triagem</h2><span class="n" id="triagem-n"></span></div>
+      <div class="ph">
+        <div class="chips" id="sevchips" role="group" aria-label="Filtrar por gravidade"></div>
+        <label class="chk"><input type="checkbox" id="showarch"> Incluir arquivados</label>
+      </div>
+      <ul class="list" id="triagem"></ul>
+    </section>
+
+    <section class="panel" aria-labelledby="h-prazos">
+      <div class="ph"><h2 id="h-prazos">Prazos críticos</h2><span class="n">próximos 45 dias</span></div>
+      <ul class="list" id="prazos"></ul>
+    </section>
+  </div>
+
+  <div class="grid grid2">
+    <section class="panel" aria-labelledby="h-risco">
+      <div class="ph">
+        <h2 id="h-risco">Valor em risco</h2>
+        <div class="seg" id="groupseg" role="group" aria-label="Agrupar por">
+          <button type="button" data-g="orgao" aria-pressed="true">Órgão</button>
+          <button type="button" data-g="municipio" aria-pressed="false">Município</button>
+        </div>
+      </div>
+      <div class="n muted" id="risco-sub"></div>
+      <div class="bars" id="risco"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="h-flow">
+      <div class="ph"><h2 id="h-flow">Andamento dos dossiês</h2><span class="n" id="flow-n"></span></div>
+      <div class="flow" id="flow"></div>
+      <p class="sub-h">Encaminhamento sugerido</p>
+      <div class="bars" id="enc"></div>
+    </section>
+  </div>
+
+  <p class="foot">Alta: 7 ou mais alertas marcados. Média: 4 a 6. Baixa: até 3. Sinal de alerta não é prova: cada caso precisa de dossiê com documento de origem antes de qualquer encaminhamento.</p>
+</div>
+<div id="tip" role="tooltip"></div>
+<script type="text/plain" id="snap">ID,Exemplo,Órgão,Esfera,Município,Edital ou processo,Modalidade,Objeto,Valor estimado (R$),Fase,Data da sessão,Data de assinatura,Fim da vigência,Alertas marcados (0 a 13),Valor em risco (R$),Status do dossiê,Encaminhamento,Responsável,Link da fonte,Observações
+EX-001,SIM,Secretaria Exemplo de Saúde,Estadual,Município A,PE 014/2026,Pregão eletrônico,Aquisição de insumos hospitalares,4800000,Edital aberto,2026-12-17,,,9,1150000,Dossiê pronto,Representação ao TCE-RJ,Luã,,Exemplo fictício. Substitua pelos casos reais.
+EX-002,SIM,Prefeitura Exemplo A,Municipal,Município B,CC 007/2026,Concorrência,Pavimentação de vias urbanas,12600000,Edital aberto,2026-12-22,,,8,2900000,Em apuração,Requerimento de informação,Engenheiro,,Exemplo fictício.
+EX-003,SIM,Autarquia Exemplo de Transportes,Estadual,Município A,PE 031/2026,Pregão eletrônico,Manutenção de frota de ônibus,7300000,Em execução,,2026-11-03,2027-11-02,7,1600000,Em apuração,Requerimento de informação,Analista de preços,,Exemplo fictício.
+EX-004,SIM,Secretaria Exemplo de Obras,Estadual,Município C,CC 002/2026,Concorrência,Reforma de unidade escolar,9100000,Em execução,,2026-08-18,2026-12-28,8,2300000,Enviado,Representação ao MP-RJ,Engenheiro,,Exemplo fictício. Vigência termina em breve.
+EX-005,SIM,Prefeitura Exemplo B,Municipal,Município D,PE 052/2026,Pregão eletrônico,Fornecimento de merenda escolar,3200000,Edital aberto,2027-01-08,,,5,540000,Em triagem,Acompanhar,Analista de preços,,Exemplo fictício.
+EX-006,SIM,Fundação Exemplo de Educação,Estadual,Município A,DL 019/2026,Dispensa de licitação,Locação de imóvel administrativo,1800000,Em execução,,2026-10-05,2027-10-04,6,410000,Dossiê pronto,Pauta em comissão,Luã,,Exemplo fictício.
+EX-007,SIM,Prefeitura Exemplo A,Municipal,Município B,PE 088/2026,Pregão eletrônico,Serviços de limpeza urbana,15400000,Em execução,,2026-06-30,2027-06-29,10,3800000,Enviado,Representação ao TCE-RJ,Luã,,Exemplo fictício.
+EX-008,SIM,Secretaria Exemplo de Saúde,Estadual,Município C,PE 097/2026,Pregão eletrônico,Equipamentos de diagnóstico por imagem,6700000,Edital aberto,2027-01-14,,,4,380000,Em triagem,Acompanhar,Analista de preços,,Exemplo fictício.
+EX-009,SIM,Prefeitura Exemplo B,Municipal,Município D,CC 011/2025,Concorrência,Construção de creche,8900000,Encerrado,,2025-12-10,2026-12-09,7,1900000,Dossiê pronto,Representação ao MP-RJ,Engenheiro,,Exemplo fictício. Contrato já encerrado.
+EX-010,SIM,Autarquia Exemplo de Transportes,Estadual,Município A,PE 040/2026,Pregão eletrônico,Aquisição de bilhetagem eletrônica,5200000,Edital aberto,2026-12-19,,,11,1400000,Em apuração,Representação ao TCE-RJ,Luã,,Exemplo fictício. Sessão em poucos dias.
+EX-011,SIM,Secretaria Exemplo de Obras,Estadual,Município C,PE 060/2026,Pregão eletrônico,Material de construção para manutenção,2100000,Em execução,,2026-09-14,2027-09-13,3,150000,Arquivado,Acompanhar,Analista de preços,,Exemplo fictício. Caso arquivado.
+EX-012,SIM,Prefeitura Exemplo A,Municipal,Município B,PE 101/2026,Pregão eletrônico,Aluguel de veículos para a frota municipal,4300000,Em execução,,2026-12-01,2027-11-30,6,720000,Em triagem,Requerimento de informação,Analista de preços,,Exemplo fictício.
+</script>
+<script>
+(function(){
+'use strict';
+var SHEET_ID='1ypI-J8dtIAr6NcM86oSiQmkcUEwblEtkfNp7xC2NVME';
+var SHEET_URL='https://docs.google.com/spreadsheets/d/'+SHEET_ID+'/edit';
+var SNAP_DATE='15/12/2026';
+var ALTA=7, MEDIA=4, MAXAL=13, JANELA=45;
+var STAGES=['Em triagem','Em apuração','Dossiê pronto','Enviado'];
+var ENCS=['Requerimento de informação','Representação ao TCE-RJ','Representação ao MP-RJ','Pauta em comissão','Acompanhar'];
+var SEVN={alta:'Alta',media:'Média',baixa:'Baixa'};
+
+function $(s){return document.querySelector(s)}
+function h(tag,props){
+  var e=document.createElement(tag);props=props||{};
+  for(var k in props){var v=props[k];
+    if(k==='class')e.className=v; else if(k==='text')e.textContent=v;
+    else if(k==='style')e.style.cssText=v; else e.setAttribute(k,v)}
+  for(var i=2;i<arguments.length;i++){var c=arguments[i];
+    if(c==null||c===false)continue;
+    if(Array.isArray(c))c.forEach(function(x){if(x)e.append(x)}); else e.append(c)}
+  return e}
+function clear(e){while(e.firstChild)e.removeChild(e.firstChild)}
+
+/* ---------- CSV ---------- */
+function parseCSV(t){
+  var rows=[],row=[],f='',q=false;
+  for(var i=0;i<t.length;i++){var c=t[i];
+    if(q){ if(c==='"'){ if(t[i+1]==='"'){f+='"';i++} else q=false } else f+=c }
+    else if(c==='"') q=true;
+    else if(c===','){row.push(f);f=''}
+    else if(c==='\n'){row.push(f);rows.push(row);row=[];f=''}
+    else if(c!=='\r') f+=c }
+  if(f!==''||row.length){row.push(f);rows.push(row)}
+  return rows}
+function norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\(.*?\)/g,'').replace(/\s+/g,' ').trim()}
+var FIELDS={id:'id',ex:'exemplo',orgao:'orgao',esfera:'esfera',municipio:'municipio',proc:'edital ou processo',mod:'modalidade',objeto:'objeto',valor:'valor estimado',fase:'fase',sessao:'data da sessao',assin:'data de assinatura',vig:'fim da vigencia',alertas:'alertas marcados',risco:'valor em risco',status:'status do dossie',enc:'encaminhamento',resp:'responsavel',link:'link da fonte',obs:'observacoes'};
+function num(s){
+  s=String(s||'').replace(/R\$|\s/g,''); if(!s)return 0;
+  if(/,\d{1,2}$/.test(s)) s=s.replace(/\./g,'').replace(',','.');
+  else if((s.match(/\./g)||[]).length>1) s=s.replace(/\./g,'');
+  var n=parseFloat(s); return isFinite(n)?n:0}
+function dt(s){
+  s=String(s||'').trim(); if(!s)return null;
+  var m=s.match(/^(\d{4})-(\d{2})-(\d{2})/); if(m)return new Date(+m[1],+m[2]-1,+m[3]);
+  m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/); if(m)return new Date(+m[3],+m[2]-1,+m[1]);
+  return null}
+function toCases(rows){
+  if(!rows.length)return [];
+  var idx={},hd=rows[0].map(norm);
+  Object.keys(FIELDS).forEach(function(k){idx[k]=hd.indexOf(FIELDS[k])});
+  function g(r,k){return idx[k]>=0?String(r[idx[k]]||'').trim():''}
+  var out=[];
+  for(var i=1;i<rows.length;i++){var r=rows[i];
+    if(!g(r,'id')&&!g(r,'orgao'))continue;
+    var st=g(r,'status'); if(!st)st='Em triagem';
+    out.push({id:g(r,'id'),ex:norm(g(r,'ex'))==='sim',orgao:g(r,'orgao')||'Sem órgão',esfera:g(r,'esfera'),municipio:g(r,'municipio')||'Sem município',
+      proc:g(r,'proc'),mod:g(r,'mod'),objeto:g(r,'objeto'),valor:num(g(r,'valor')),fase:g(r,'fase'),
+      sessao:dt(g(r,'sessao')),assin:dt(g(r,'assin')),vig:dt(g(r,'vig')),
+      alertas:Math.max(0,Math.min(MAXAL,Math.round(num(g(r,'alertas'))))),risco:num(g(r,'risco')),
+      status:st,arq:norm(st)==='arquivado',enc:g(r,'enc'),resp:g(r,'resp'),link:g(r,'link')})}
+  return out}
+
+/* ---------- formatação ---------- */
+var BRL=new Intl.NumberFormat('pt-BR',{style:'currency',currency:'BRL',maximumFractionDigits:0});
+function brlFull(n){return BRL.format(n)}
+function brl(n){
+  if(n>=1e6)return 'R$ '+(n/1e6).toLocaleString('pt-BR',{maximumFractionDigits:1})+' mi';
+  if(n>=1e3)return 'R$ '+Math.round(n/1e3).toLocaleString('pt-BR')+' mil';
+  return 'R$ '+Math.round(n).toLocaleString('pt-BR')}
+function sev(n){return n>=ALTA?'alta':n>=MEDIA?'media':'baixa'}
+var TODAY=(function(){var d=new Date();return new Date(d.getFullYear(),d.getMonth(),d.getDate())})();
+function diff(d){return Math.round((d-TODAY)/864e5)}
+function whenText(n){return n===0?'hoje':n===1?'amanhã':'em '+n+' dias'}
+function dd(d){return d.toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit'})}
+
+/* ---------- estado ---------- */
+var S={cases:[],mode:'snapshot',at:null,msg:'',sev:'all',arch:false,group:'orgao'};
+function active(){return S.cases.filter(function(c){return !c.arq})}
+
+function events(){
+  var out=[];
+  active().forEach(function(c){
+    [['Sessão',c.sessao],['Assinatura do contrato',c.assin],['Fim da vigência',c.vig]].forEach(function(p){
+      if(!p[1])return; var n=diff(p[1]);
+      if(n>=0&&n<=JANELA)out.push({c:c,tipo:p[0],d:p[1],n:n})})});
+  out.sort(function(a,b){return a.n-b.n||b.c.alertas-a.c.alertas});
+  return out}
+
+/* ---------- renderização ---------- */
+function renderKPIs(){
+  var a=active(),ev=events(),e7=ev.filter(function(x){return x.n<=7});
+  var risco=a.reduce(function(s,c){return s+c.risco},0);
+  var prontos=a.filter(function(c){return norm(c.status)==='dossie pronto'}).length;
+  var altas=a.filter(function(c){return sev(c.alertas)==='alta'}).length;
+  var box=$('#kpis');clear(box);
+  function k(l,v,s,cls){box.append(h('div',{class:'kpi '+(cls||'')},h('div',{class:'l',text:l}),h('div',{class:'v',text:v}),h('div',{class:'s',text:s})))}
+  k('Casos ativos',String(a.length),altas+' com gravidade alta; '+(S.cases.length-a.length)+' arquivados');
+  k('Valor em risco',brl(risco),'soma dos casos ativos, estimativa');
+  k('Prazos em 7 dias',String(e7.length),e7.length?'próximo: '+dd(e7[0].d)+', '+e7[0].tipo.toLowerCase():'nenhum prazo na semana',e7.length?'alert':'');
+  k('Dossiês prontos',String(prontos),'aguardando encaminhamento')}
+
+function renderStatus(){
+  var st=$('#status');st.dataset.mode=S.mode;var t=$('#statustext');
+  if(S.mode==='live')t.textContent='Conectado à planilha. Atualizado às '+S.at+'. A tela atualiza sozinha a cada 2 minutos.'+(S.note?' A última tentativa falhou: '+S.note:'');
+  else if(S.mode==='loading')t.textContent='Lendo a planilha…';
+  else t.textContent=(S.msg?S.msg+' ':'')+'Mostrando os dados de exemplo salvos em '+SNAP_DATE+'.';
+  var ex=S.cases.filter(function(c){return c.ex}).length,b=$('#exbanner');
+  if(ex){b.hidden=false;b.textContent=ex+' de '+S.cases.length+' linhas são exemplos fictícios (coluna Exemplo = SIM). Apague essas linhas na planilha quando começar com casos reais.'}
+  else b.hidden=true}
+
+function renderSevChips(){
+  var box=$('#sevchips');clear(box);
+  [['all','Todos'],['alta','Alta'],['media','Média'],['baixa','Baixa']].forEach(function(p){
+    var b=h('button',{class:'chip',type:'button','aria-pressed':String(S.sev===p[0]),text:p[1]});
+    b.onclick=function(){S.sev=p[0];renderSevChips();renderTriagem()};box.append(b)})}
+
+function renderTriagem(){
+  var l=S.cases.filter(function(c){return (S.arch||!c.arq)&&(S.sev==='all'||sev(c.alertas)===S.sev)});
+  l.sort(function(a,b){return b.alertas-a.alertas||b.risco-a.risco});
+  $('#triagem-n').textContent=l.length+(l.length===1?' caso':' casos');
+  var ul=$('#triagem');clear(ul);
+  if(!l.length){ul.append(h('li',{class:'empty',text:'Nenhum caso neste filtro.'}));return}
+  l.forEach(function(c){
+    var s=sev(c.alertas);
+    var link=c.link&&/^https:\/\//.test(c.link)?h('a',{href:c.link,target:'_blank',rel:'noopener',text:'fonte'}):null;
+    var meta=[c.municipio,c.fase,c.resp&&('resp.: '+c.resp)].filter(Boolean).join(' · ');
+    ul.append(h('li',{class:'row'},
+      h('div',{class:'score'},
+        h('span',{class:'pill sev-'+s},h('span',{class:'num',text:c.alertas+'/'+MAXAL}),SEVN[s]),
+        h('div',{class:'meter m-'+s},h('i',{style:'width:'+(c.alertas/MAXAL*100)+'%'}))),
+      h('div',{class:'who'},
+        h('b',{text:c.orgao}),
+        h('div',{class:'o',text:[c.proc,c.objeto].filter(Boolean).join(' · ')}),
+        h('div',{class:'m'},meta+(link?' · ':''),link)),
+      h('div',{class:'rv'},
+        h('span',{class:'money',text:c.risco?brl(c.risco):'sem estimativa'}),
+        h('span',{class:'tag',text:c.status}),
+        c.ex?h('span',{class:'tag ex',text:'exemplo'}):null)))})}
+
+function renderPrazos(){
+  var ev=events(),ul=$('#prazos');clear(ul);
+  if(!ev.length){ul.append(h('li',{class:'empty',text:'Nenhum prazo nos próximos '+JANELA+' dias.'}));return}
+  ev.forEach(function(x){
+    var u=x.n<=3?'u0':x.n<=10?'u1':'u2';
+    ul.append(h('li',{class:'ev'},
+      h('div',{class:'date'},dd(x.d),h('small',{text:x.d.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','')})),
+      h('div',{},h('div',{class:'t',text:x.tipo}),h('div',{class:'d',text:x.c.orgao+' · '+(x.c.proc||x.c.id)}),h('div',{class:'d',text:x.c.objeto})),
+      h('span',{class:'when '+u,text:whenText(x.n)})))})}
+
+function barRow(label,val,max,text,tip){
+  var r=h('div',{class:'bar',tabindex:'0','data-tip':tip},
+    h('div',{class:'lab',text:label}),
+    h('div',{class:'trk'},h('i',{style:'width:'+(max?Math.max(val/max*100,val?1.5:0):0)+'%'})),
+    h('div',{class:'val',text:text}));
+  return r}
+
+function renderRisco(){
+  var a=active(),g=S.group,map={};
+  a.forEach(function(c){var k=c[g];(map[k]=map[k]||{n:0,v:0});map[k].n++;map[k].v+=c.risco});
+  var arr=Object.keys(map).map(function(k){return {k:k,n:map[k].n,v:map[k].v}}).sort(function(x,y){return y.v-x.v});
+  var top=arr.slice(0,7);
+  if(arr.length>7){var rest=arr.slice(7);top.push({k:'Outros ('+rest.length+')',n:rest.reduce(function(s,x){return s+x.n},0),v:rest.reduce(function(s,x){return s+x.v},0)})}
+  var total=arr.reduce(function(s,x){return s+x.v},0),max=top.length?top[0].v:0;
+  $('#risco-sub').textContent='Estimativa de dano nos '+a.length+' casos ativos. Total: '+brl(total)+'.';
+  var box=$('#risco');clear(box);
+  if(!top.length){box.append(h('div',{class:'empty',text:'Sem casos ativos.'}));return}
+  top.forEach(function(x){box.append(barRow(x.k,x.v,max,brl(x.v),x.k+': '+brlFull(x.v)+' em risco, '+x.n+(x.n===1?' caso':' casos')))})}
+
+function renderFlow(){
+  var a=active(),box=$('#flow');clear(box);
+  var cnt=STAGES.map(function(s){var l=a.filter(function(c){var n=norm(c.status);return n===norm(s)||(STAGES.map(norm).indexOf(n)<0&&s==='Em triagem')});
+    return {s:s,n:l.length,v:l.reduce(function(t,c){return t+c.risco},0)}});
+  var max=Math.max.apply(null,cnt.map(function(x){return x.n}).concat([1]));
+  $('#flow-n').textContent=a.length+' ativos';
+  cnt.forEach(function(x){box.append(h('div',{class:'step','data-tip':x.s+': '+x.n+' casos, '+brlFull(x.v)+' em risco',tabindex:'0'},
+    h('div',{class:'c',text:String(x.n)}),h('div',{class:'n',text:x.s}),h('div',{class:'r',text:brl(x.v)}),
+    h('div',{class:'trk'},h('i',{style:'width:'+(x.n/max*100)+'%'}))))});
+  var eb=$('#enc');clear(eb);
+  var ec=ENCS.map(function(e){return {e:e,n:a.filter(function(c){return norm(c.enc)===norm(e)}).length}});
+  var m=Math.max.apply(null,ec.map(function(x){return x.n}).concat([1]));
+  ec.forEach(function(x){eb.append(barRow(x.e,x.n,m,String(x.n),x.e+': '+x.n+(x.n===1?' caso':' casos')))})}
+
+function renderAll(){renderStatus();renderKPIs();renderTriagem();renderPrazos();renderRisco();renderFlow()}
+
+/* ---------- tooltip ---------- */
+var tip=$('#tip');
+function showTip(el){var t=el.getAttribute('data-tip');if(!t)return;tip.textContent=t;tip.style.display='block';
+  var r=el.getBoundingClientRect(),w=tip.offsetWidth,x=Math.min(Math.max(8,r.left+r.width/2-w/2),window.innerWidth-w-8);
+  var y=r.top-tip.offsetHeight-8;if(y<8)y=r.bottom+8;tip.style.left=x+'px';tip.style.top=y+'px'}
+document.addEventListener('pointerover',function(e){var el=e.target.closest&&e.target.closest('[data-tip]');if(el)showTip(el)});
+document.addEventListener('pointerout',function(e){if(e.target.closest&&e.target.closest('[data-tip]'))tip.style.display='none'});
+document.addEventListener('focusin',function(e){var el=e.target.closest&&e.target.closest('[data-tip]');if(el)showTip(el)});
+document.addEventListener('focusout',function(){tip.style.display='none'});
+document.addEventListener('scroll',function(){tip.style.display='none'},true);
+
+/* ---------- conexão com a planilha (Google Drive) ---------- */
+function decode(s){
+  var plain=s.replace(/^﻿/,'');
+  if(/^[^\n]*(,[^\n]*){5,}\n/.test(plain)&&plain.indexOf('\n')>0)return plain;
+  var b=s.replace(/\s/g,'').replace(/-/g,'+').replace(/_/g,'/');
+  if(b.length>40&&/^[A-Za-z0-9+/=]+$/.test(b)){
+    try{var bin=atob(b),u=new Uint8Array(bin.length);for(var i=0;i<bin.length;i++)u[i]=bin.charCodeAt(i);
+      var t=new TextDecoder('utf-8').decode(u).replace(/^﻿/,'');
+      if(/^[^\n]*(,[^\n]*){5,}\n/.test(t))return t}catch(e){}}
+  return null}
+function extractCSV(res){
+  var c=[];
+  function walk(v,d){
+    if(d>6)return;
+    if(typeof v==='string'){c.push(v);var t=v.trim();
+      if(t[0]==='{'||t[0]==='['){try{walk(JSON.parse(t),d+1)}catch(e){}}}
+    else if(Array.isArray(v))v.forEach(function(x){walk(x,d+1)});
+    else if(v&&typeof v==='object')Object.keys(v).forEach(function(k){walk(v[k],d+1)})}
+  walk(res&&res.structuredContent,0);walk(res&&res.payload,0);walk(res&&res.content,0);
+  c.sort(function(a,b){return b.length-a.length});
+  for(var i=0;i<c.length;i++){var t=decode(c[i]);if(t)return t}
+  return null}
+
+var MCP=null,busy=false;
+function errMsg(e){
+  var code=e&&e.code;
+  if(code==='approval_required'||code==='consent_required')return 'A leitura da planilha precisa da sua aprovação. Toque em Atualizar e permita o Google Drive.';
+  if(code==='needs_reauth')return 'O Google Drive pediu novo login. Reconecte o conector em Configurações, Conectores.';
+  if(code==='server_not_connected'||code==='selection_required')return 'O conector Google Drive não está ativo para você.';
+  if(code==='not_in_manifest'||code==='blocked_by_policy')return 'O acesso ao Google Drive não foi permitido nesta tela.';
+  if(code==='tool_error')return 'O Drive não abriu a planilha. Confira se a sua conta tem acesso a ela.';
+  if(code==='response_too_large')return 'A planilha ficou grande demais para esta tela.';
+  if(code==='server_unavailable'||code==='upstream_error')return 'O Drive não respondeu agora. Tente atualizar em instantes.';
+  return 'Não consegui ler a planilha agora.'}
+function load(){
+  if(busy)return Promise.resolve();
+  if(!MCP){S.mode='snapshot';S.msg='Sem conexão com o Google Drive nesta visualização.';renderStatus();return Promise.resolve()}
+  busy=true;var prev=S.mode;S.mode='loading';renderStatus();
+  return MCP.callTool('Google Drive','download_file_content',{fileId:SHEET_ID,exportMimeType:'text/csv'},{cache:false}).then(function(res){
+    var csv=extractCSV(res);
+    if(!csv)throw {code:'bad_shape'};
+    var cs=toCases(parseCSV(csv));
+    S.cases=cs;S.mode='live';S.msg='';S.note='';S.at=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
+  }).catch(function(e){
+    var m=e&&e.code==='bad_shape'?'A planilha abriu, mas as colunas não batem com o modelo.':errMsg(e);
+    if(prev==='live'){S.mode='live';S.note=m}else{S.mode='snapshot';S.msg=m}
+  }).then(function(){busy=false;renderAll()})}
+
+/* ---------- início ---------- */
+$('#sheetlink').href=SHEET_URL;
+$('#refresh').onclick=function(){load()};
+$('#showarch').onchange=function(e){S.arch=e.target.checked;renderTriagem()};
+Array.prototype.forEach.call(document.querySelectorAll('#groupseg button'),function(b){
+  b.onclick=function(){S.group=b.dataset.g;Array.prototype.forEach.call(document.querySelectorAll('#groupseg button'),function(x){x.setAttribute('aria-pressed',String(x===b))});renderRisco()}});
+S.cases=toCases(parseCSV($('#snap').textContent.replace(/^﻿/,'')));
+renderSevChips();renderAll();
+try{
+  if(window.claude&&window.claude.use){
+    window.claude.use('mcp').then(function(m){MCP=m;load()},function(){load()});
+  }
+}catch(e){}
+setInterval(function(){if(!document.hidden&&S.mode==='live')load()},120000);
+})();
+
+</script>
+</body>
+</html>
