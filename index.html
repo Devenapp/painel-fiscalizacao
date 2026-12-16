@@ -42,6 +42,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .btn{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px 12px;min-height:36px;text-decoration:none;color:var(--ink);display:inline-flex;align-items:center}
 .btn:hover{border-color:var(--accent)}
+.btn.sm{min-height:32px;padding:4px 10px;font-size:13px}
 .btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 
 .status{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
@@ -367,7 +368,7 @@ function renderTriagem(){
       h('div',{class:'rv'},
         h('span',{class:'money',text:c.risco?brl(c.risco):'sem estimativa'}),
         h('span',{class:'tag',text:c.status}),
-        safeDoc(c.dossie)?h('span',{class:'tag dos',text:'dossiê no Drive'}):h('span',{class:'tag',text:'sem dossiê'}),
+        safeDoc(c.dossie)?h('a',{class:'btn primary sm',href:safeDoc(c.dossie),target:'_blank',rel:'noopener',text:'Acessar dossiê'}):h('span',{class:'tag',text:'sem dossiê'}),
         c.ex?h('span',{class:'tag ex',text:'exemplo'}):null));
     clickable(li,c);ul.append(li)})}
 
@@ -434,7 +435,7 @@ function openCase(c){
   var datas=[c.sessao&&'sessão '+c.sessao.toLocaleDateString('pt-BR'),c.assin&&'assinatura '+c.assin.toLocaleDateString('pt-BR'),c.vig&&'fim da vigência '+c.vig.toLocaleDateString('pt-BR')].filter(Boolean).join('; ');
   var close=h('button',{class:'x',type:'button','aria-label':'Fechar',text:'×'});close.onclick=closeCase;
   var acts=h('div',{class:'acts'});
-  if(dos)acts.append(h('a',{class:'btn primary',href:dos,target:'_blank',rel:'noopener',text:'Abrir dossiê'}));
+  if(dos)acts.append(h('a',{class:'btn primary',href:dos,target:'_blank',rel:'noopener',text:'Acessar dossiê'}));
   if(pas)acts.append(h('a',{class:'btn',href:pas,target:'_blank',rel:'noopener',text:'Abrir pasta do caso'}));
   if(fon)acts.append(h('a',{class:'btn',href:fon,target:'_blank',rel:'noopener',text:'Abrir fonte'}));
   var dlg=h('div',{class:'dlg',role:'dialog','aria-modal':'true','aria-label':'Detalhe do caso '+c.id},
