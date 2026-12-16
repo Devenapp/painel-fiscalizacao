@@ -214,6 +214,7 @@ EX-012,SIM,Prefeitura Exemplo A,Municipal,Município B,PE 101/2026,Pregão eletr
 'use strict';
 var SHEET_ID='1ypI-J8dtIAr6NcM86oSiQmkcUEwblEtkfNp7xC2NVME';
 var SHEET_URL='https://docs.google.com/spreadsheets/d/'+SHEET_ID+'/edit';
+var PUB_URL='https://docs.google.com/spreadsheets/d/e/2PACX-1vSDMzisohSn_59fhA1T5EyhlVHpgTxNnR368j_8Dai0b6ZiGnJrqZvIFZgt0PKLS6J8BHD61tDaHnVs/pub?gid=553360073&single=true&output=csv';
 var SNAP_DATE='15/12/2026';
 var ALTA=7, MEDIA=4, MAXAL=13, JANELA=45;
 var STAGES=['Em triagem','Em apuração','Dossiê pronto','Enviado'];
@@ -438,17 +439,22 @@ function errMsg(e){
   if(code==='response_too_large')return 'A planilha ficou grande demais para esta tela.';
   if(code==='server_unavailable'||code==='upstream_error')return 'O Drive não respondeu agora. Tente atualizar em instantes.';
   return 'Não consegui ler a planilha agora.'}
+function fetchPub(){
+  return fetch(PUB_URL+'&t='+Date.now(),{cache:'no-store'}).then(function(r){
+    if(!r.ok)throw {code:'http'};return r.text()}).then(function(t){
+    t=t.replace(/^\uFEFF/,'');if(!/^[^\n]*(,[^\n]*){5,}\n/.test(t))throw {code:'bad_shape'};return t},function(e){
+    if(e&&e.code)throw e;throw {code:'network'}})}
 function load(){
   if(busy)return Promise.resolve();
-  if(!MCP){S.mode='snapshot';S.msg='Sem conexão com o Google Drive nesta visualização.';renderStatus();return Promise.resolve()}
+  if(!MCP&&!PUB_URL){S.mode='snapshot';S.msg='Sem conexão com a planilha nesta visualização.';renderStatus();return Promise.resolve()}
   busy=true;var prev=S.mode;S.mode='loading';renderStatus();
-  return MCP.callTool('Google Drive','download_file_content',{fileId:SHEET_ID,exportMimeType:'text/csv'},{cache:false}).then(function(res){
-    var csv=extractCSV(res);
-    if(!csv)throw {code:'bad_shape'};
+  var src=MCP?MCP.callTool('Google Drive','download_file_content',{fileId:SHEET_ID,exportMimeType:'text/csv'},{cache:false}).then(function(res){
+    var csv=extractCSV(res);if(!csv)throw {code:'bad_shape'};return csv}):fetchPub();
+  return src.then(function(csv){
     var cs=toCases(parseCSV(csv));
     S.cases=cs;S.mode='live';S.msg='';S.note='';S.at=new Date().toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});
   }).catch(function(e){
-    var m=e&&e.code==='bad_shape'?'A planilha abriu, mas as colunas não batem com o modelo.':errMsg(e);
+    var m=e&&e.code==='bad_shape'?'A planilha abriu, mas as colunas não batem com o modelo.':(e&&(e.code==='network'||e.code==='http'))?'Não consegui ler a planilha publicada agora.':errMsg(e);
     if(prev==='live'){S.mode='live';S.note=m}else{S.mode='snapshot';S.msg=m}
   }).then(function(){busy=false;renderAll()})}
 
@@ -463,7 +469,7 @@ renderSevChips();renderAll();
 try{
   if(window.claude&&window.claude.use){
     window.claude.use('mcp').then(function(m){MCP=m;load()},function(){load()});
-  }
+  }else{load()}
 }catch(e){}
 setInterval(function(){if(!document.hidden&&S.mode==='live')load()},120000);
 })();
