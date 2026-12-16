@@ -119,6 +119,26 @@ button{font:inherit;color:inherit;cursor:pointer}
 .step .trk{margin-top:8px;height:6px}
 .sub-h{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink2);margin:6px 0 0}
 
+
+.row.click,.ev.click{cursor:pointer}
+.row.click:hover,.ev.click:hover{background:var(--track)}
+.row.click,.ev.click{margin:0 -8px;padding-left:8px;padding-right:8px;border-radius:6px}
+.tag.dos{border-color:var(--accent);color:var(--accent)}
+.ov{position:fixed;inset:0;z-index:60;background:rgba(8,14,18,.55);display:flex;align-items:flex-end;justify-content:center;padding:0;overflow:auto}
+.ov[hidden]{display:none}
+.dlg{background:var(--surface);color:var(--ink);width:100%;max-width:640px;max-height:92vh;overflow:auto;border-radius:12px 12px 0 0;padding:20px max(16px,env(safe-area-inset-left,0px)) calc(20px + env(safe-area-inset-bottom,0px));display:grid;gap:14px;border:1px solid var(--line)}
+@media (min-width:700px){.ov{align-items:center;padding:24px}.dlg{border-radius:12px;padding:22px}}
+.dlg h3{margin:0;font-size:17px;font-weight:600;overflow-wrap:anywhere}
+.dlg .hd{display:flex;gap:12px;justify-content:space-between;align-items:flex-start}
+.dlg .x{border:1px solid var(--line);background:transparent;border-radius:6px;min-width:36px;min-height:36px}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin:0}
+.facts div{min-width:0}
+.facts dt{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink2)}
+.facts dd{margin:2px 0 0;overflow-wrap:anywhere}
+.acts{display:flex;flex-wrap:wrap;gap:8px}
+.acts .btn{justify-content:center;flex:1 1 180px}
+.nodoc{padding:10px 12px;border-radius:8px;background:var(--warn-bg);color:var(--warn)}
+@media (max-width:420px){.facts{grid-template-columns:minmax(0,1fr)}}
 #tip{position:fixed;z-index:50;pointer-events:none;background:var(--ink);color:var(--bg);padding:6px 9px;border-radius:6px;font-size:12px;max-width:260px;display:none}
 .foot{color:var(--ink2);font-size:12px}
 
@@ -245,7 +265,7 @@ function parseCSV(t){
   if(f!==''||row.length){row.push(f);rows.push(row)}
   return rows}
 function norm(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/\(.*?\)/g,'').replace(/\s+/g,' ').trim()}
-var FIELDS={id:'id',ex:'exemplo',orgao:'orgao',esfera:'esfera',municipio:'municipio',proc:'edital ou processo',mod:'modalidade',objeto:'objeto',valor:'valor estimado',fase:'fase',sessao:'data da sessao',assin:'data de assinatura',vig:'fim da vigencia',alertas:'alertas marcados',risco:'valor em risco',status:'status do dossie',enc:'encaminhamento',resp:'responsavel',link:'link da fonte',obs:'observacoes'};
+var FIELDS={id:'id',ex:'exemplo',orgao:'orgao',esfera:'esfera',municipio:'municipio',proc:'edital ou processo',mod:'modalidade',objeto:'objeto',valor:'valor estimado',fase:'fase',sessao:'data da sessao',assin:'data de assinatura',vig:'fim da vigencia',alertas:'alertas marcados',risco:'valor em risco',status:'status do dossie',enc:'encaminhamento',resp:'responsavel',link:'link da fonte',obs:'observacoes',pasta:'link da pasta',dossie:'link do dossie'};
 function num(s){
   s=String(s||'').replace(/R\$|\s/g,''); if(!s)return 0;
   if(/,\d{1,2}$/.test(s)) s=s.replace(/\./g,'').replace(',','.');
@@ -269,7 +289,7 @@ function toCases(rows){
       proc:g(r,'proc'),mod:g(r,'mod'),objeto:g(r,'objeto'),valor:num(g(r,'valor')),fase:g(r,'fase'),
       sessao:dt(g(r,'sessao')),assin:dt(g(r,'assin')),vig:dt(g(r,'vig')),
       alertas:Math.max(0,Math.min(MAXAL,Math.round(num(g(r,'alertas'))))),risco:num(g(r,'risco')),
-      status:st,arq:norm(st)==='arquivado',enc:g(r,'enc'),resp:g(r,'resp'),link:g(r,'link')})}
+      status:st,arq:norm(st)==='arquivado',enc:g(r,'enc'),resp:g(r,'resp'),link:g(r,'link'),pasta:g(r,'pasta'),dossie:g(r,'dossie')})}
   return out}
 
 /* ---------- formatação ---------- */
@@ -336,7 +356,7 @@ function renderTriagem(){
     var s=sev(c.alertas);
     var link=c.link&&/^https:\/\//.test(c.link)?h('a',{href:c.link,target:'_blank',rel:'noopener',text:'fonte'}):null;
     var meta=[c.municipio,c.fase,c.resp&&('resp.: '+c.resp)].filter(Boolean).join(' · ');
-    ul.append(h('li',{class:'row'},
+    var li=h('li',{class:'row'},
       h('div',{class:'score'},
         h('span',{class:'pill sev-'+s},h('span',{class:'num',text:c.alertas+'/'+MAXAL}),SEVN[s]),
         h('div',{class:'meter m-'+s},h('i',{style:'width:'+(c.alertas/MAXAL*100)+'%'}))),
@@ -347,17 +367,20 @@ function renderTriagem(){
       h('div',{class:'rv'},
         h('span',{class:'money',text:c.risco?brl(c.risco):'sem estimativa'}),
         h('span',{class:'tag',text:c.status}),
-        c.ex?h('span',{class:'tag ex',text:'exemplo'}):null)))})}
+        safeDoc(c.dossie)?h('span',{class:'tag dos',text:'dossiê no Drive'}):h('span',{class:'tag',text:'sem dossiê'}),
+        c.ex?h('span',{class:'tag ex',text:'exemplo'}):null));
+    clickable(li,c);ul.append(li)})}
 
 function renderPrazos(){
   var ev=events(),ul=$('#prazos');clear(ul);
   if(!ev.length){ul.append(h('li',{class:'empty',text:'Nenhum prazo nos próximos '+JANELA+' dias.'}));return}
   ev.forEach(function(x){
     var u=x.n<=3?'u0':x.n<=10?'u1':'u2';
-    ul.append(h('li',{class:'ev'},
+    var li=h('li',{class:'ev'},
       h('div',{class:'date'},dd(x.d),h('small',{text:x.d.toLocaleDateString('pt-BR',{weekday:'short'}).replace('.','')})),
       h('div',{},h('div',{class:'t',text:x.tipo}),h('div',{class:'d',text:x.c.orgao+' · '+(x.c.proc||x.c.id)}),h('div',{class:'d',text:x.c.objeto})),
-      h('span',{class:'when '+u,text:whenText(x.n)})))})}
+      h('span',{class:'when '+u,text:whenText(x.n)}));
+    clickable(li,x.c);ul.append(li)})}
 
 function barRow(label,val,max,text,tip){
   var r=h('div',{class:'bar',tabindex:'0','data-tip':tip},
@@ -393,6 +416,37 @@ function renderFlow(){
   ec.forEach(function(x){eb.append(barRow(x.e,x.n,m,String(x.n),x.e+': '+x.n+(x.n===1?' caso':' casos')))})}
 
 function renderAll(){renderStatus();renderKPIs();renderTriagem();renderPrazos();renderRisco();renderFlow()}
+
+
+/* ---------- detalhe do caso ---------- */
+function safeDoc(u){return /^https:\/\/(docs|drive)\.google\.com\//.test(u||'')?u:''}
+function safeAny(u){return /^https:\/\//.test(u||'')?u:''}
+var OV=null,lastFocus=null;
+function closeCase(){if(OV){OV.hidden=true;clear(OV)}document.body.style.overflow='';if(lastFocus&&lastFocus.focus)lastFocus.focus()}
+function openCase(c){
+  lastFocus=document.activeElement;
+  if(!OV){OV=h('div',{class:'ov',hidden:''});document.body.append(OV);
+    OV.addEventListener('click',function(e){if(e.target===OV)closeCase()});
+    document.addEventListener('keydown',function(e){if(e.key==='Escape'&&OV&&!OV.hidden)closeCase()})}
+  clear(OV);
+  var s=sev(c.alertas),dos=safeDoc(c.dossie),pas=safeDoc(c.pasta),fon=safeAny(c.link);
+  function f(l,v){return h('div',{},h('dt',{text:l}),h('dd',{text:v||'não informado'}))}
+  var datas=[c.sessao&&'sessão '+c.sessao.toLocaleDateString('pt-BR'),c.assin&&'assinatura '+c.assin.toLocaleDateString('pt-BR'),c.vig&&'fim da vigência '+c.vig.toLocaleDateString('pt-BR')].filter(Boolean).join('; ');
+  var close=h('button',{class:'x',type:'button','aria-label':'Fechar',text:'×'});close.onclick=closeCase;
+  var acts=h('div',{class:'acts'});
+  if(dos)acts.append(h('a',{class:'btn primary',href:dos,target:'_blank',rel:'noopener',text:'Abrir dossiê'}));
+  if(pas)acts.append(h('a',{class:'btn',href:pas,target:'_blank',rel:'noopener',text:'Abrir pasta do caso'}));
+  if(fon)acts.append(h('a',{class:'btn',href:fon,target:'_blank',rel:'noopener',text:'Abrir fonte'}));
+  var dlg=h('div',{class:'dlg',role:'dialog','aria-modal':'true','aria-label':'Detalhe do caso '+c.id},
+    h('div',{class:'hd'},h('div',{},h('h3',{text:c.orgao}),h('div',{class:'muted',text:[c.id,c.proc].filter(Boolean).join(' · ')}),c.ex?h('span',{class:'tag ex',text:'exemplo'}):null),close),
+    h('div',{},h('span',{class:'pill sev-'+s},h('span',{class:'num',text:c.alertas+'/'+MAXAL}),'gravidade '+SEVN[s].toLowerCase())),
+    h('div',{text:c.objeto}),
+    h('dl',{class:'facts'},f('Valor estimado',c.valor?brlFull(c.valor):''),f('Valor em risco',c.risco?brlFull(c.risco):''),f('Fase',c.fase),f('Status do dossiê',c.status),f('Encaminhamento',c.enc),f('Responsável',c.resp),f('Município',c.municipio),f('Datas',datas)),
+    acts,
+    dos?null:h('div',{class:'nodoc',text:'Este caso ainda não tem dossiê ligado. Na planilha, abra o menu Fiscalização e use "Criar pasta e dossiê dos casos novos".'}),
+    pas?h('p',{class:'muted',style:'margin:0;font-size:12px',text:'A pasta do caso guarda o dossiê e a subpasta "Documentos de base", onde ficam editais, atas e contratos usados na análise.'}):null);
+  OV.append(dlg);OV.hidden=false;document.body.style.overflow='hidden';close.focus()}
+function clickable(el,c){el.classList.add('click');el.tabIndex=0;el.setAttribute('role','button');el.onclick=function(e){if(e.target.closest&&e.target.closest('a'))return;openCase(c)};el.onkeydown=function(e){if(e.target===el&&(e.key==='Enter'||e.key===' ')){e.preventDefault();openCase(c)}}}
 
 /* ---------- tooltip ---------- */
 var tip=$('#tip');
