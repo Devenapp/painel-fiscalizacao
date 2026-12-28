@@ -172,11 +172,43 @@ const yyyymmdd = d => d.toISOString().slice(0,10).replaceAll("-","");
 function status(mode, txt){ $("status").dataset.mode = mode; $("statustext").textContent = txt; }
 function toast(txt){ const t=$("toast"); t.textContent=txt; t.hidden=false; clearTimeout(t._h); t._h=setTimeout(()=>t.hidden=true, 9000); }
 
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function getJSON(url){
-  const r = await fetch(url, {headers:{accept:"application/json"}});
-  if(r.status===204) return {data:[], totalRegistros:0, totalPaginas:0};
-  if(!r.ok) throw new Error("PNCP respondeu " + r.status);
-  return r.json();
+  // Sem headers customizados: requisição simples, sem preflight.
+  // Retry com espera e timeout generoso: no celular uma chamada que
+  // cai não pode derrubar a busca inteira.
+  let ultimoErro;
+  for(let tentativa=1; tentativa<=3; tentativa++){
+    const ctrl = new AbortController();
+    const timer = setTimeout(()=>ctrl.abort(), 30000);
+    try{
+      const r = await fetch(url, {signal: ctrl.signal});
+      clearTimeout(timer);
+      if(r.status===204) return {data:[], totalRegistros:0, totalPaginas:0};
+      if(r.status===429 || r.status>=500) throw new Error("PNCP respondeu " + r.status);
+      if(!r.ok) throw new Error("PNCP respondeu " + r.status);
+      return await r.json();
+    }catch(e){
+      clearTimeout(timer);
+      ultimoErro = (e && e.name==="AbortError") ? new Error("tempo esgotado (30s)") : e;
+      if(tentativa<3) await sleep(1200*tentativa);
+    }
+  }
+  throw ultimoErro;
+}
+// Roda tarefas com concorrência limitada (não estourar rede/API no celular).
+async function pool(tarefas, limite){
+  const resultados = new Array(tarefas.length);
+  let i = 0;
+  async function trabalhador(){
+    while(i < tarefas.length){
+      const idx = i++;
+      try{ resultados[idx] = {ok:true, valor: await tarefas[idx]()} }
+      catch(e){ resultados[idx] = {ok:false, erro:e} }
+    }
+  }
+  await Promise.all(Array.from({length: Math.min(limite, tarefas.length)}, trabalhador));
+  return resultados;
 }
 
 function alertasContratacao(c){
@@ -254,31 +286,47 @@ function normalizarContrato(c){
 
 async function buscarContratacoes(f){
   const mods = f.modalidade ? [Number(f.modalidade)] : MODALIDADES;
-  const achados = [];
-  let totalApi = 0;
-  await Promise.all(mods.map(async mod => {
+  const tarefas = mods.map(mod => async () => {
+    const achados = [];
+    let totalApi = 0;
     for(let pagina=1; pagina<=3; pagina++){
       const q = new URLSearchParams({dataInicial:f.inicio, dataFinal:f.fim, codigoModalidadeContratacao:mod, pagina, tamanhoPagina:50});
       if(f.uf) q.set("uf", f.uf);
       const d = await getJSON(API + "/contratacoes/publicacao?" + q);
-      totalApi += (pagina===1 ? (d.totalRegistros||0) : 0);
+      if(pagina===1) totalApi = d.totalRegistros||0;
       (d.data||[]).forEach(c => achados.push(normalizarContratacao(c)));
       if(!d.data || d.data.length<50 || pagina>=(d.totalPaginas||1)) break;
     }
-  }));
-  return {achados, totalApi};
+    return {achados, totalApi};
+  });
+  // No máximo 3 modalidades por vez; falha numa não derruba as outras.
+  const resultados = await pool(tarefas, 3);
+  const achados = [];
+  let totalApi = 0, falhas = 0;
+  resultados.forEach(r => {
+    if(r.ok){ achados.push(...r.valor.achados); totalApi += r.valor.totalApi; }
+    else falhas++;
+  });
+  if(falhas === resultados.length) throw resultados[0].erro;
+  return {achados, totalApi, falhas};
 }
 async function buscarContratos(f){
   const achados = [];
-  let totalApi = 0;
+  let totalApi = 0, falhas = 0;
   for(let pagina=1; pagina<=6; pagina++){
     const q = new URLSearchParams({dataInicial:f.inicio, dataFinal:f.fim, pagina, tamanhoPagina:50});
-    const d = await getJSON(API + "/contratos?" + q);
-    if(pagina===1) totalApi = d.totalRegistros||0;
-    (d.data||[]).forEach(c => achados.push(normalizarContrato(c)));
-    if(!d.data || d.data.length<50 || pagina>=(d.totalPaginas||1)) break;
+    try{
+      const d = await getJSON(API + "/contratos?" + q);
+      if(pagina===1) totalApi = d.totalRegistros||0;
+      (d.data||[]).forEach(c => achados.push(normalizarContrato(c)));
+      if(!d.data || d.data.length<50 || pagina>=(d.totalPaginas||1)) break;
+    }catch(e){
+      falhas++;
+      if(pagina===1 && !achados.length) throw e;
+      break;
+    }
   }
-  return {achados, totalApi};
+  return {achados, totalApi, falhas};
 }
 
 function filtrar(lista, f){
@@ -378,14 +426,16 @@ async function buscar(ev){
   };
   status("loading", "Consultando o PNCP…");
   try{
-    const {achados, totalApi} = tipo==="contratacoes" ? await buscarContratacoes(f) : await buscarContratos(f);
+    const {achados, totalApi, falhas} = tipo==="contratacoes" ? await buscarContratacoes(f) : await buscarContratos(f);
     const lista = filtrar(achados, f);
     render(lista);
-    status("live", "PNCP respondeu: " + totalApi.toLocaleString("pt-BR") + " registro(s) no período/modalidade; " +
-      achados.length + " lidos aqui, " + lista.length + " depois dos filtros de município/palavra/valor. Sinal de alerta não é prova.");
+    status(falhas ? "error" : "live", "PNCP respondeu: " + totalApi.toLocaleString("pt-BR") + " registro(s) no período/modalidade; " +
+      achados.length + " lidos aqui, " + lista.length + " depois dos filtros de município/palavra/valor." +
+      (falhas ? " Atenção: parte da busca falhou mesmo após tentar de novo — resultado parcial, toque em Buscar para completar." : "") +
+      " Sinal de alerta não é prova.");
   }catch(e){
     render([]);
-    status("error", "A busca falhou (" + e.message + "). A API do PNCP pode estar lenta ou fora do ar; tente de novo em instantes ou reduza o período.");
+    status("error", "Não consegui falar com o PNCP (" + e.message + "), mesmo tentando 3 vezes. Pode ser conexão do celular ou instabilidade da API. Toque em “Buscar no PNCP” de novo; se repetir, reduza o período ou escolha uma modalidade só.");
   }finally{
     btn.disabled = false; btn.textContent = "Buscar no PNCP";
   }
