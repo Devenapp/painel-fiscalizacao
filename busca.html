@@ -126,20 +126,30 @@ label.f input,label.f select{font:inherit;font-size:14px;color:var(--ink);backgr
           <option value="9">Inexigibilidade</option>
           <option value="12">Credenciamento</option>
           <option value="14">Inaplicabilidade da licitação</option>
+          <option value="1">Leilão eletrônico</option>
+          <option value="13">Leilão presencial</option>
+          <option value="2">Diálogo competitivo</option>
         </select>
       </label>
       <label class="f">Valor mínimo (R$)
         <input id="f-valor" type="number" min="0" step="1000" placeholder="0">
       </label>
-      <label class="f">Publicado de
+      <label class="f">Publicado entre (início)
         <input id="f-inicio" type="date">
       </label>
-      <label class="f">Até
+      <label class="f">Publicado até (fim)
         <input id="f-fim" type="date">
+      </label>
+      <label class="f">Ordenar por
+        <select id="f-ordenacao">
+          <option value="alertas">Alertas e valor</option>
+          <option value="recentes">Publicação: mais recentes primeiro</option>
+          <option value="antigos">Publicação: mais antigos primeiro</option>
+        </select>
       </label>
       <button class="btn primary" id="buscar" type="submit">Buscar no PNCP</button>
     </form>
-    <p class="foot">A API do PNCP exige modalidade nas contratações: em “Todas as principais” a busca consulta cada modalidade e junta os resultados. Município, palavra-chave e valor mínimo filtram sobre o que a API devolveu (até 3 páginas de 50 por modalidade). Em contratos a API não filtra por UF: a página varre as publicações do período e filtra aqui — períodos curtos funcionam melhor.</p>
+    <p class="foot">A API do PNCP exige modalidade nas contratações: em “Todas as principais” a busca consulta cada modalidade e junta os resultados. Município, palavra-chave e valor mínimo filtram sobre o que a API devolveu (até 3 páginas de 50 por modalidade). O período filtra pela <b>data de publicação no PNCP</b> (não pela sessão/encerramento). Em contratos a API não filtra por UF: a página varre as publicações do período e filtra aqui — períodos curtos funcionam melhor.</p>
   </section>
 
   <section class="panel" aria-labelledby="h-resultados">
@@ -157,7 +167,7 @@ label.f input,label.f select{font:inherit;font-size:14px;color:var(--ink);backgr
 const API = "https://pncp.gov.br/api/consulta/v1";
 const PLANILHA = "https://docs.google.com/spreadsheets/d/1ypI-J8dtIAr6NcM86oSiQmkcUEwblEtkfNp7xC2NVME/edit";
 const UFS = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
-const MODALIDADES = [6,4,5,7,8,9,12,14];
+const MODALIDADES = [6,4,5,7,8,9,12,14,1,13,2];
 const ESFERA = {F:"Federal",E:"Estadual",M:"Municipal",D:"Distrital",N:"Não se aplica"};
 let tipo = "contratacoes";
 let itens = [];
@@ -211,6 +221,19 @@ async function pool(tarefas, limite){
   return resultados;
 }
 
+// Dias úteis (seg–sex, sem feriados) entre publicação e encerramento,
+// excluindo o dia da publicação e incluindo o do encerramento (art. 183).
+function diasUteis(inicio, fim){
+  const a = new Date(String(inicio).slice(0,10) + "T12:00:00Z");
+  const b = new Date(String(fim).slice(0,10) + "T12:00:00Z");
+  if(isNaN(a) || isNaN(b) || b <= a) return 0;
+  let n = 0;
+  for(let d = new Date(a.getTime() + 86400000); d <= b; d = new Date(d.getTime() + 86400000)){
+    const dow = d.getUTCDay();
+    if(dow >= 1 && dow <= 5) n++;
+  }
+  return n;
+}
 function alertasContratacao(c){
   const a = [];
   const mod = c.modalidadeId;
@@ -222,8 +245,15 @@ function alertasContratacao(c){
   if(v>=5000000) a.push({t:"Valor muito alto (≥ R$ 5 mi)", crit:true});
   else if(v>=1000000) a.push({t:"Valor alto (≥ R$ 1 mi)"});
   if(c.dataPublicacaoPncp && c.dataEncerramentoProposta){
-    const dias = (new Date(c.dataEncerramentoProposta) - new Date(c.dataPublicacaoPncp)) / 86400000;
-    if(dias>=0 && dias<8) a.push({t:"Prazo curto: " + Math.max(0,Math.round(dias)) + " dia(s) até encerrar", crit:true});
+    const dias = diasUteis(c.dataPublicacaoPncp, c.dataEncerramentoProposta);
+    // Pregão, concorrência, leilão e diálogo competitivo: mínimo de
+    // 8 dias úteis (Lei 14.133, art. 55). Dispensa: mínimo de 3 dias
+    // úteis (IN SEGES 67/2021). Inexigibilidade, inaplicabilidade e
+    // credenciamento não têm disputa: sem alerta de prazo.
+    if([1,2,3,4,5,6,7,13].includes(mod) && dias < 8)
+      a.push({t:"Prazo abaixo do mínimo legal (art. 55): " + dias + " dia(s) úteis entre publicação e encerramento", crit:true});
+    else if(mod===8 && dias < 3)
+      a.push({t:"Prazo abaixo do mínimo legal (IN SEGES 67/2021): " + dias + " dia(s) úteis entre publicação e encerramento", crit:true});
   }
   if(/ades[aã]o|ata de registro/i.test(c.objetoCompra||"")) a.push({t:"Objeto cita adesão/ata de registro", crit:true});
   if(c.srp) a.push({t:"Registro de preços (SRP)"});
@@ -335,19 +365,29 @@ function filtrar(lista, f){
     (!f.municipio || norm(i.municipio).includes(norm(f.municipio))) &&
     (!f.palavra || norm(i.objeto + " " + i.orgao).includes(norm(f.palavra))) &&
     (!f.valorMin || i.valor>=f.valorMin)
-  ).sort((a,b)=> b.alertas.length-a.alertas.length || b.valor-a.valor);
+  );
+}
+function ordenar(lista){
+  const modo = $("f-ordenacao") ? $("f-ordenacao").value : "alertas";
+  const copia = [...lista];
+  if(modo==="recentes") copia.sort((a,b)=> String(b.publicacao||"").localeCompare(String(a.publicacao||"")) || b.valor-a.valor);
+  else if(modo==="antigos") copia.sort((a,b)=> String(a.publicacao||"9999").localeCompare(String(b.publicacao||"9999")) || b.valor-a.valor);
+  else copia.sort((a,b)=> b.alertas.length-a.alertas.length || b.valor-a.valor);
+  return copia;
 }
 
 function severidade(n){ return n>=3 ? "alta" : n>=1 ? "media" : "baixa"; }
 
 function render(lista){
   itens = lista;
-  $("resultados-n").textContent = lista.length ? lista.length + " item(ns), ordenados por alertas e valor" : "";
+  const rotuloOrdem = {alertas:"ordenados por alertas e valor", recentes:"publicação mais recente primeiro", antigos:"publicação mais antiga primeiro"}[$("f-ordenacao").value] || "";
+  $("resultados-n").textContent = lista.length ? lista.length + " item(ns), " + rotuloOrdem : "";
   $("vazio").hidden = lista.length>0;
   $("resultados").innerHTML = lista.map((i,idx)=>{
     const sev = severidade(i.alertas.length);
+    const jaEncerrado = i.fonte==="contratacao" && i.sessao && new Date(i.sessao) < new Date();
     const datas = i.fonte==="contratacao"
-      ? "Publicado " + fmtData(i.publicacao) + " · encerra " + fmtData(i.sessao)
+      ? "Publicado " + fmtData(i.publicacao) + " · encerra " + fmtData(i.sessao) + (jaEncerrado ? " (já encerrado)" : "")
       : "Assinado " + fmtData(i.assinatura) + " · vigência até " + fmtData(i.vigenciaFim) + " · publicado " + fmtData(i.publicacao);
     return `<li class="row">
       <div class="score">
@@ -427,7 +467,7 @@ async function buscar(ev){
   status("loading", "Consultando o PNCP…");
   try{
     const {achados, totalApi, falhas} = tipo==="contratacoes" ? await buscarContratacoes(f) : await buscarContratos(f);
-    const lista = filtrar(achados, f);
+    const lista = ordenar(filtrar(achados, f));
     render(lista);
     status(falhas ? "error" : "live", "PNCP respondeu: " + totalApi.toLocaleString("pt-BR") + " registro(s) no período/modalidade; " +
       achados.length + " lidos aqui, " + lista.length + " depois dos filtros de município/palavra/valor." +
@@ -456,6 +496,7 @@ function setTipo(t){
   $("f-fim").value = hoje.toISOString().slice(0,10);
   $("f-inicio").value = ini.toISOString().slice(0,10);
   $("filters").addEventListener("submit", buscar);
+  $("f-ordenacao").addEventListener("change", ()=>{ if(itens.length) render(ordenar(itens)); });
   $("tab-contratacoes").addEventListener("click", ()=>setTipo("contratacoes"));
   $("tab-contratos").addEventListener("click", ()=>setTipo("contratos"));
   buscar();
