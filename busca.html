@@ -1,0 +1,415 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Busca de licitações e contratos — PNCP</title>
+<meta name="description" content="Busca de licitações e contratos no PNCP com filtros por UF, município, palavra-chave, modalidade, valor e período, sinais de alerta automáticos e botão para abrir caso no painel de fiscalização.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+html{color-scheme:light dark}
+:root{
+  --bg:#f2f5f7; --surface:#ffffff; --ink:#14202b; --ink2:#4b5b69; --line:#dce3e9; --track:#e8eef2;
+  --accent:#0e6a6a; --accent-ink:#ffffff; --accent-soft:#d9eded;
+  --crit:#b3291a; --crit-bg:#fbe4e0; --warn:#8f5700; --warn-bg:#fbedd0; --ok:#256b45; --ok-bg:#dff1e6;
+  --font:'IBM Plex Sans',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#0d1418; --surface:#151e24; --ink:#e7eef2; --ink2:#a0b1bd; --line:#26333c; --track:#1f2c34;
+  --accent:#4db3b0; --accent-ink:#06191a; --accent-soft:#163a3b;
+  --crit:#ff8a78; --crit-bg:#3d1f1b; --warn:#eeb457; --warn-bg:#3a2c10; --ok:#74cd98; --ok-bg:#173324; color-scheme:dark}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 var(--font);padding-block:20px 40px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px))}
+.wrap{max-width:1200px;margin:0 auto;display:grid;gap:16px}
+h1,h2{margin:0;font-weight:600;text-wrap:balance}
+h1{font-size:22px;letter-spacing:-.01em} h2{font-size:15px}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.muted{color:var(--ink2)} a{color:var(--accent)}
+button{font:inherit;color:inherit;cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.top{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:flex-end;justify-content:space-between}
+.top .sub{color:var(--ink2);margin-top:2px}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.btn{background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:7px 12px;min-height:36px;text-decoration:none;color:var(--ink);display:inline-flex;align-items:center}
+.btn:hover{border-color:var(--accent)}
+.btn.sm{min-height:32px;padding:4px 10px;font-size:13px}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.btn[disabled]{opacity:.55;cursor:wait}
+.status{display:flex;gap:10px;align-items:flex-start;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+.dot{width:9px;height:9px;border-radius:50%;margin-top:6px;flex:none;background:var(--ink2)}
+.status[data-mode="live"] .dot{background:var(--ok)}
+.status[data-mode="error"] .dot{background:var(--crit)}
+.status p{margin:0;min-width:0}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0;display:flex;flex-direction:column;gap:12px}
+.ph{display:flex;flex-wrap:wrap;gap:8px 12px;justify-content:space-between;align-items:baseline}
+.ph .n{color:var(--ink2);font-size:12px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{border:1px solid var(--line);background:transparent;border-radius:999px;padding:5px 14px;min-height:34px}
+.tab[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+form.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;align-items:end}
+label.f{display:grid;gap:4px;font-size:12px;color:var(--ink2);letter-spacing:.02em}
+label.f input,label.f select{font:inherit;font-size:14px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 9px;min-height:36px;width:100%}
+.list{display:grid;gap:0;margin:0;padding:0;list-style:none}
+.row{display:grid;grid-template-columns:84px minmax(0,1fr) auto;gap:4px 14px;padding:12px 0;border-top:1px solid var(--line);align-items:start}
+.row:first-child{border-top:0}
+.score{display:grid;gap:5px}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;width:max-content}
+.pill .num{font:500 13px var(--mono)}
+.sev-alta{background:var(--crit-bg);color:var(--crit)}
+.sev-media{background:var(--warn-bg);color:var(--warn)}
+.sev-baixa{background:var(--ok-bg);color:var(--ok)}
+.meter{height:4px;border-radius:2px;background:var(--track);overflow:hidden}
+.meter i{display:block;height:100%;background:currentColor}
+.m-alta{color:var(--crit)}.m-media{color:var(--warn)}.m-baixa{color:var(--ok)}
+.who{min-width:0}
+.who b{font-weight:600;overflow-wrap:anywhere}
+.who .o{color:var(--ink2);font-size:13px;overflow-wrap:anywhere}
+.meta{color:var(--ink2);font-size:12.5px;margin-top:3px;display:flex;flex-wrap:wrap;gap:2px 12px}
+.tags{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.tag{font-size:11.5px;border-radius:999px;padding:1px 8px;background:var(--warn-bg);color:var(--warn);font-weight:600}
+.tag.crit{background:var(--crit-bg);color:var(--crit)}
+.val{text-align:right;display:grid;gap:6px;justify-items:end}
+.val .v{font:500 16px var(--mono);white-space:nowrap}
+.val .d{color:var(--ink2);font-size:12px}
+.foot{color:var(--ink2);font-size:12.5px;margin:0}
+.toast{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);background:var(--ink);color:var(--bg);border-radius:8px;padding:11px 16px;max-width:min(92vw,560px);font-size:13.5px;box-shadow:0 8px 28px rgba(0,0,0,.28);z-index:9}
+.toast[hidden]{display:none}
+@media (max-width:640px){
+  .row{grid-template-columns:minmax(0,1fr) auto}
+  .score{grid-column:1/-1;grid-template-columns:auto 1fr;align-items:center}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="top">
+    <div>
+      <h1>Busca de licitações e contratos</h1>
+      <div class="sub">Fonte: PNCP (Portal Nacional de Contratações Públicas) — ache o caso, abra no painel de fiscalização</div>
+    </div>
+    <div class="tools">
+      <a class="btn" href="./index.html">Painel de fiscalização</a>
+      <a class="btn" href="https://docs.google.com/spreadsheets/d/1ypI-J8dtIAr6NcM86oSiQmkcUEwblEtkfNp7xC2NVME/edit" target="_blank" rel="noopener">Abrir planilha</a>
+    </div>
+  </header>
+
+  <div class="status" id="status" data-mode="loading" role="status">
+    <span class="dot" aria-hidden="true"></span>
+    <p id="statustext">Preparando a busca…</p>
+  </div>
+
+  <section class="panel" aria-label="Filtros">
+    <div class="tabs" role="group" aria-label="Tipo de busca">
+      <button class="tab" id="tab-contratacoes" type="button" aria-pressed="true">Licitações / contratações</button>
+      <button class="tab" id="tab-contratos" type="button" aria-pressed="false">Contratos assinados</button>
+    </div>
+    <form class="filters" id="filters">
+      <label class="f">UF
+        <select id="f-uf"></select>
+      </label>
+      <label class="f">Município (contém)
+        <input id="f-municipio" type="text" placeholder="Ex.: Cabo Frio" autocomplete="off">
+      </label>
+      <label class="f">Palavra-chave no objeto
+        <input id="f-palavra" type="text" placeholder="Ex.: merenda, licenças" autocomplete="off">
+      </label>
+      <label class="f" id="wrap-modalidade">Modalidade
+        <select id="f-modalidade">
+          <option value="">Todas as principais</option>
+          <option value="6">Pregão eletrônico</option>
+          <option value="4">Concorrência eletrônica</option>
+          <option value="5">Concorrência presencial</option>
+          <option value="7">Pregão presencial</option>
+          <option value="8">Dispensa</option>
+          <option value="9">Inexigibilidade</option>
+          <option value="12">Credenciamento</option>
+          <option value="14">Inaplicabilidade da licitação</option>
+        </select>
+      </label>
+      <label class="f">Valor mínimo (R$)
+        <input id="f-valor" type="number" min="0" step="1000" placeholder="0">
+      </label>
+      <label class="f">Publicado de
+        <input id="f-inicio" type="date">
+      </label>
+      <label class="f">Até
+        <input id="f-fim" type="date">
+      </label>
+      <button class="btn primary" id="buscar" type="submit">Buscar no PNCP</button>
+    </form>
+    <p class="foot">A API do PNCP exige modalidade nas contratações: em “Todas as principais” a busca consulta cada modalidade e junta os resultados. Município, palavra-chave e valor mínimo filtram sobre o que a API devolveu (até 3 páginas de 50 por modalidade). Em contratos a API não filtra por UF: a página varre as publicações do período e filtra aqui — períodos curtos funcionam melhor.</p>
+  </section>
+
+  <section class="panel" aria-labelledby="h-resultados">
+    <div class="ph"><h2 id="h-resultados">Resultados</h2><span class="n" id="resultados-n"></span></div>
+    <ul class="list" id="resultados"></ul>
+    <p class="foot" id="vazio" hidden>Nada encontrado com esses filtros no que a API devolveu. Tente ampliar o período, tirar a palavra-chave ou baixar o valor mínimo.</p>
+  </section>
+
+  <p class="foot">Sinal de alerta não é prova de irregularidade: dispensa, inexigibilidade, valor alto ou prazo curto só dizem onde olhar primeiro. Cada caso precisa de dossiê com documento de origem antes de qualquer encaminhamento — igual ao painel de fiscalização.</p>
+</div>
+<div class="toast" id="toast" hidden role="status"></div>
+
+<script>
+"use strict";
+const API = "https://pncp.gov.br/api/consulta/v1";
+const PLANILHA = "https://docs.google.com/spreadsheets/d/1ypI-J8dtIAr6NcM86oSiQmkcUEwblEtkfNp7xC2NVME/edit";
+const UFS = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
+const MODALIDADES = [6,4,5,7,8,9,12,14];
+const ESFERA = {F:"Federal",E:"Estadual",M:"Municipal",D:"Distrital",N:"Não se aplica"};
+let tipo = "contratacoes";
+let itens = [];
+
+const $ = id => document.getElementById(id);
+const fmtBRL = v => (v==null || isNaN(v)) ? "—" : v.toLocaleString("pt-BR",{style:"currency",currency:"BRL",maximumFractionDigits:0});
+const fmtData = s => { if(!s) return "—"; const d = new Date(s); return isNaN(d) ? String(s).slice(0,10) : d.toLocaleDateString("pt-BR"); };
+const norm = s => (s||"").toString().normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+const esc = s => (s??"").toString().replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const yyyymmdd = d => d.toISOString().slice(0,10).replaceAll("-","");
+
+function status(mode, txt){ $("status").dataset.mode = mode; $("statustext").textContent = txt; }
+function toast(txt){ const t=$("toast"); t.textContent=txt; t.hidden=false; clearTimeout(t._h); t._h=setTimeout(()=>t.hidden=true, 9000); }
+
+async function getJSON(url){
+  const r = await fetch(url, {headers:{accept:"application/json"}});
+  if(r.status===204) return {data:[], totalRegistros:0, totalPaginas:0};
+  if(!r.ok) throw new Error("PNCP respondeu " + r.status);
+  return r.json();
+}
+
+function alertasContratacao(c){
+  const a = [];
+  const mod = c.modalidadeId;
+  if(mod===9) a.push({t:"Inexigibilidade (sem licitação)", crit:true});
+  if(mod===8) a.push({t:"Dispensa de licitação", crit:true});
+  if(mod===12) a.push({t:"Credenciamento"});
+  if(mod===14) a.push({t:"Inaplicabilidade da licitação", crit:true});
+  const v = c.valorTotalEstimado || c.valorTotalHomologado || 0;
+  if(v>=5000000) a.push({t:"Valor muito alto (≥ R$ 5 mi)", crit:true});
+  else if(v>=1000000) a.push({t:"Valor alto (≥ R$ 1 mi)"});
+  if(c.dataPublicacaoPncp && c.dataEncerramentoProposta){
+    const dias = (new Date(c.dataEncerramentoProposta) - new Date(c.dataPublicacaoPncp)) / 86400000;
+    if(dias>=0 && dias<8) a.push({t:"Prazo curto: " + Math.max(0,Math.round(dias)) + " dia(s) até encerrar", crit:true});
+  }
+  if(/ades[aã]o|ata de registro/i.test(c.objetoCompra||"")) a.push({t:"Objeto cita adesão/ata de registro", crit:true});
+  if(c.srp) a.push({t:"Registro de preços (SRP)"});
+  return a;
+}
+function alertasContrato(c){
+  const a = [];
+  if(c.frutoAdesao) a.push({t:"Fruto de adesão a ata", crit:true});
+  const v = c.valorGlobal || c.valorInicial || 0;
+  if(v>=5000000) a.push({t:"Valor muito alto (≥ R$ 5 mi)", crit:true});
+  else if(v>=1000000) a.push({t:"Valor alto (≥ R$ 1 mi)"});
+  if(/ades[aã]o|ata de registro/i.test(c.objetoContrato||"")) a.push({t:"Objeto cita adesão/ata de registro", crit:true});
+  return a;
+}
+
+function normalizarContratacao(c){
+  const cnpj = c.orgaoEntidade?.cnpj || "";
+  return {
+    fonte:"contratacao",
+    orgao: c.orgaoEntidade?.razaoSocial || "—",
+    esfera: ESFERA[c.orgaoEntidade?.esferaId] || "",
+    municipio: c.unidadeOrgao?.municipioNome || "",
+    uf: c.unidadeOrgao?.ufSigla || "",
+    objeto: c.objetoCompra || "",
+    modalidade: c.modalidadeNome || "",
+    valor: c.valorTotalEstimado || c.valorTotalHomologado || 0,
+    publicacao: c.dataPublicacaoPncp,
+    sessao: c.dataEncerramentoProposta,
+    assinatura: "", vigenciaFim: "",
+    fase: c.situacaoCompraNome || "",
+    processo: [c.numeroCompra ? "Nº " + c.numeroCompra + "/" + c.anoCompra : "", c.processo || ""].filter(Boolean).join(" — "),
+    controle: c.numeroControlePNCP || "",
+    link: cnpj ? "https://pncp.gov.br/app/editais/" + cnpj + "/" + c.anoCompra + "/" + c.sequencialCompra : "https://pncp.gov.br/app/editais",
+    alertas: alertasContratacao(c)
+  };
+}
+function normalizarContrato(c){
+  const cnpj = c.orgaoEntidade?.cnpj || "";
+  return {
+    fonte:"contrato",
+    orgao: c.orgaoEntidade?.razaoSocial || "—",
+    esfera: ESFERA[c.orgaoEntidade?.esferaId] || "",
+    municipio: c.unidadeOrgao?.municipioNome || "",
+    uf: c.unidadeOrgao?.ufSigla || "",
+    objeto: c.objetoContrato || "",
+    modalidade: c.tipoContrato?.nome ? "Contrato — " + c.tipoContrato.nome : "Contrato",
+    valor: c.valorGlobal || c.valorInicial || 0,
+    publicacao: c.dataPublicacaoPncp,
+    sessao: "",
+    assinatura: c.dataAssinatura || "",
+    vigenciaFim: c.dataVigenciaFim || "",
+    fase: "Contrato assinado",
+    processo: [c.numeroContratoEmpenho ? "Contrato " + c.numeroContratoEmpenho + "/" + c.anoContrato : "", c.processo || ""].filter(Boolean).join(" — "),
+    controle: c.numeroControlePNCP || "",
+    fornecedor: c.nomeRazaoSocialFornecedor || "",
+    link: cnpj ? "https://pncp.gov.br/app/contratos/" + cnpj + "/" + c.anoContrato + "/" + c.sequencialContrato : "https://pncp.gov.br/app/contratos",
+    alertas: alertasContrato(c)
+  };
+}
+
+async function buscarContratacoes(f){
+  const mods = f.modalidade ? [Number(f.modalidade)] : MODALIDADES;
+  const achados = [];
+  let totalApi = 0;
+  await Promise.all(mods.map(async mod => {
+    for(let pagina=1; pagina<=3; pagina++){
+      const q = new URLSearchParams({dataInicial:f.inicio, dataFinal:f.fim, codigoModalidadeContratacao:mod, pagina, tamanhoPagina:50});
+      if(f.uf) q.set("uf", f.uf);
+      const d = await getJSON(API + "/contratacoes/publicacao?" + q);
+      totalApi += (pagina===1 ? (d.totalRegistros||0) : 0);
+      (d.data||[]).forEach(c => achados.push(normalizarContratacao(c)));
+      if(!d.data || d.data.length<50 || pagina>=(d.totalPaginas||1)) break;
+    }
+  }));
+  return {achados, totalApi};
+}
+async function buscarContratos(f){
+  const achados = [];
+  let totalApi = 0;
+  for(let pagina=1; pagina<=6; pagina++){
+    const q = new URLSearchParams({dataInicial:f.inicio, dataFinal:f.fim, pagina, tamanhoPagina:50});
+    const d = await getJSON(API + "/contratos?" + q);
+    if(pagina===1) totalApi = d.totalRegistros||0;
+    (d.data||[]).forEach(c => achados.push(normalizarContrato(c)));
+    if(!d.data || d.data.length<50 || pagina>=(d.totalPaginas||1)) break;
+  }
+  return {achados, totalApi};
+}
+
+function filtrar(lista, f){
+  return lista.filter(i =>
+    (!f.uf || i.uf===f.uf) &&
+    (!f.municipio || norm(i.municipio).includes(norm(f.municipio))) &&
+    (!f.palavra || norm(i.objeto + " " + i.orgao).includes(norm(f.palavra))) &&
+    (!f.valorMin || i.valor>=f.valorMin)
+  ).sort((a,b)=> b.alertas.length-a.alertas.length || b.valor-a.valor);
+}
+
+function severidade(n){ return n>=3 ? "alta" : n>=1 ? "media" : "baixa"; }
+
+function render(lista){
+  itens = lista;
+  $("resultados-n").textContent = lista.length ? lista.length + " item(ns), ordenados por alertas e valor" : "";
+  $("vazio").hidden = lista.length>0;
+  $("resultados").innerHTML = lista.map((i,idx)=>{
+    const sev = severidade(i.alertas.length);
+    const datas = i.fonte==="contratacao"
+      ? "Publicado " + fmtData(i.publicacao) + " · encerra " + fmtData(i.sessao)
+      : "Assinado " + fmtData(i.assinatura) + " · vigência até " + fmtData(i.vigenciaFim) + " · publicado " + fmtData(i.publicacao);
+    return `<li class="row">
+      <div class="score">
+        <span class="pill sev-${sev}"><span class="num">${i.alertas.length}</span> alerta(s)</span>
+        <span class="meter m-${sev}"><i style="width:${Math.min(100, i.alertas.length/4*100)}%"></i></span>
+      </div>
+      <div class="who">
+        <b>${esc(i.orgao)}</b>
+        <div class="o">${esc(i.objeto)}</div>
+        <div class="meta">
+          <span>${esc(i.municipio)}${i.uf ? "/" + esc(i.uf) : ""}</span>
+          <span>${esc(i.modalidade)}</span>
+          <span>${esc(i.processo)}</span>
+          ${i.fornecedor ? "<span>Fornecedor: " + esc(i.fornecedor) + "</span>" : ""}
+          <span>${datas}</span>
+        </div>
+        ${i.alertas.length ? `<div class="tags">${i.alertas.map(a=>`<span class="tag${a.crit?" crit":""}">${esc(a.t)}</span>`).join("")}</div>` : ""}
+      </div>
+      <div class="val">
+        <span class="v">${fmtBRL(i.valor)}</span>
+        <span class="d">${i.fonte==="contratacao" ? "valor estimado" : "valor global"}</span>
+        <a class="btn sm" href="${esc(i.link)}" target="_blank" rel="noopener">Ver no PNCP</a>
+        <button class="btn sm primary" type="button" data-abrir="${idx}">Abrir caso no painel</button>
+      </div>
+    </li>`;
+  }).join("");
+  document.querySelectorAll("[data-abrir]").forEach(b => b.addEventListener("click", () => abrirCaso(itens[Number(b.dataset.abrir)])));
+}
+
+function linhaPlanilha(i){
+  const hoje = new Date();
+  const id = "RJ-" + hoje.getFullYear() + "-" + String(hoje.getMonth()+1).padStart(2,"0") + String(hoje.getDate()).padStart(2,"0") + "-" + Math.floor(100+Math.random()*900);
+  const obs = "Caso aberto pela busca PNCP em " + hoje.toLocaleDateString("pt-BR") + ". " +
+    (i.alertas.length ? "Sinais de alerta: " + i.alertas.map(a=>a.t).join("; ") + ". " : "Sem sinal automático. ") +
+    "Sinal de alerta não é prova. Controle PNCP: " + (i.controle||"—") +
+    (i.fornecedor ? ". Fornecedor: " + i.fornecedor : "") + ".";
+  const cols = [
+    id, "NÃO", i.orgao, i.esfera, i.municipio, i.processo, i.modalidade,
+    (i.objeto||"").replace(/\s+/g," ").slice(0,500),
+    i.valor ? String(i.valor).replace(".",",") : "",
+    i.fase,
+    i.sessao ? i.sessao.slice(0,10) : "",
+    i.assinatura ? i.assinatura.slice(0,10) : "",
+    i.vigenciaFim ? i.vigenciaFim.slice(0,10) : "",
+    String(i.alertas.length),
+    i.valor ? String(i.valor).replace(".",",") : "",
+    "Em triagem", "Acompanhar", "Luã", i.link, obs, "", ""
+  ];
+  return cols.map(c => (c??"").toString().replace(/[\t\r\n]+/g," ")).join("\t");
+}
+
+async function abrirCaso(i){
+  const linha = linhaPlanilha(i);
+  let copiou = false;
+  try{ await navigator.clipboard.writeText(linha); copiou = true; }catch(e){}
+  window.open(PLANILHA, "_blank", "noopener");
+  if(copiou){
+    toast("Linha do caso copiada. Na planilha, clique na primeira célula vazia da coluna A (aba Casos) e cole (Ctrl+V). A automação cria pasta e dossiê em até 5 minutos.");
+  }else{
+    toast("Não consegui copiar automaticamente. Copie a linha da caixa que vai abrir e cole na primeira linha vazia da aba Casos.");
+    prompt("Copie esta linha (Ctrl+C) e cole na aba Casos da planilha:", linha);
+  }
+}
+
+async function buscar(ev){
+  if(ev) ev.preventDefault();
+  const btn = $("buscar"); btn.disabled = true; btn.textContent = "Buscando…";
+  const f = {
+    uf: $("f-uf").value,
+    municipio: $("f-municipio").value.trim(),
+    palavra: $("f-palavra").value.trim(),
+    modalidade: $("f-modalidade").value,
+    valorMin: Number($("f-valor").value) || 0,
+    inicio: $("f-inicio").value.replaceAll("-",""),
+    fim: $("f-fim").value.replaceAll("-","")
+  };
+  status("loading", "Consultando o PNCP…");
+  try{
+    const {achados, totalApi} = tipo==="contratacoes" ? await buscarContratacoes(f) : await buscarContratos(f);
+    const lista = filtrar(achados, f);
+    render(lista);
+    status("live", "PNCP respondeu: " + totalApi.toLocaleString("pt-BR") + " registro(s) no período/modalidade; " +
+      achados.length + " lidos aqui, " + lista.length + " depois dos filtros de município/palavra/valor. Sinal de alerta não é prova.");
+  }catch(e){
+    render([]);
+    status("error", "A busca falhou (" + e.message + "). A API do PNCP pode estar lenta ou fora do ar; tente de novo em instantes ou reduza o período.");
+  }finally{
+    btn.disabled = false; btn.textContent = "Buscar no PNCP";
+  }
+}
+
+function setTipo(t){
+  tipo = t;
+  $("tab-contratacoes").setAttribute("aria-pressed", t==="contratacoes");
+  $("tab-contratos").setAttribute("aria-pressed", t==="contratos");
+  $("wrap-modalidade").style.display = t==="contratacoes" ? "" : "none";
+  buscar();
+}
+
+(function init(){
+  const sel = $("f-uf");
+  sel.innerHTML = '<option value="">Todas</option>' + UFS.map(u=>`<option value="${u}"${u==="RJ"?" selected":""}>${u}</option>`).join("");
+  const hoje = new Date(), ini = new Date(Date.now() - 14*86400000);
+  $("f-fim").value = hoje.toISOString().slice(0,10);
+  $("f-inicio").value = ini.toISOString().slice(0,10);
+  $("filters").addEventListener("submit", buscar);
+  $("tab-contratacoes").addEventListener("click", ()=>setTipo("contratacoes"));
+  $("tab-contratos").addEventListener("click", ()=>setTipo("contratos"));
+  buscar();
+})();
+</script>
+</body>
+</html>
