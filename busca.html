@@ -149,12 +149,13 @@ label.f input,label.f select{font:inherit;font-size:14px;color:var(--ink);backgr
       </label>
       <button class="btn primary" id="buscar" type="submit">Buscar no PNCP</button>
     </form>
-    <p class="foot">A API do PNCP exige modalidade nas contratações: em “Todas as principais” a busca consulta cada modalidade e junta os resultados. Município, palavra-chave e valor mínimo filtram sobre o que a API devolveu (até 3 páginas de 50 por modalidade). O período filtra pela <b>data de publicação no PNCP</b> (não pela sessão/encerramento). Em contratos a API não filtra por UF: a página varre as publicações do período e filtra aqui — períodos curtos funcionam melhor.</p>
+    <p class="foot">A API do PNCP exige modalidade nas contratações: em “Todas as principais” a busca consulta cada modalidade e junta os resultados. Município, palavra-chave e valor mínimo filtram sobre o que a API devolveu (primeira página de 50 por modalidade; “Carregar mais” traz as seguintes). O período filtra pela <b>data de publicação no PNCP</b> (não pela sessão/encerramento). Em contratos a API não filtra por UF: a página varre as publicações do período e filtra aqui — períodos curtos funcionam melhor.</p>
   </section>
 
   <section class="panel" aria-labelledby="h-resultados">
     <div class="ph"><h2 id="h-resultados">Resultados</h2><span class="n" id="resultados-n"></span></div>
     <ul class="list" id="resultados"></ul>
+    <button class="btn" id="mais" type="button" hidden>Carregar mais resultados (páginas seguintes)</button>
     <p class="foot" id="vazio" hidden>Nada encontrado com esses filtros no que a API devolveu. Tente ampliar o período, tirar a palavra-chave ou baixar o valor mínimo.</p>
   </section>
 
@@ -167,7 +168,8 @@ label.f input,label.f select{font:inherit;font-size:14px;color:var(--ink);backgr
 const API = "https://pncp.gov.br/api/consulta/v1";
 const PLANILHA = "https://docs.google.com/spreadsheets/d/1ypI-J8dtIAr6NcM86oSiQmkcUEwblEtkfNp7xC2NVME/edit";
 const UFS = ["AC","AL","AP","AM","BA","CE","DF","ES","GO","MA","MT","MS","MG","PA","PB","PR","PE","PI","RJ","RN","RS","RO","RR","SC","SP","SE","TO"];
-const MODALIDADES = [6,4,5,7,8,9,12,14,1,13,2];
+const MODALIDADES = [6,8,9,4,7,12,14,5,1,13,2];
+const NOME_MOD = {6:"pregão eletrônico",8:"dispensa",9:"inexigibilidade",4:"concorrência eletrônica",7:"pregão presencial",12:"credenciamento",14:"inaplicabilidade",5:"concorrência presencial",1:"leilão eletrônico",13:"leilão presencial",2:"diálogo competitivo"};
 const ESFERA = {F:"Federal",E:"Estadual",M:"Municipal",D:"Distrital",N:"Não se aplica"};
 let tipo = "contratacoes";
 let itens = [];
@@ -190,7 +192,7 @@ async function getJSON(url){
   let ultimoErro;
   for(let tentativa=1; tentativa<=3; tentativa++){
     const ctrl = new AbortController();
-    const timer = setTimeout(()=>ctrl.abort(), 30000);
+    const timer = setTimeout(()=>ctrl.abort(), 60000);
     try{
       const r = await fetch(url, {signal: ctrl.signal});
       clearTimeout(timer);
@@ -200,8 +202,8 @@ async function getJSON(url){
       return await r.json();
     }catch(e){
       clearTimeout(timer);
-      ultimoErro = (e && e.name==="AbortError") ? new Error("tempo esgotado (30s)") : e;
-      if(tentativa<3) await sleep(1200*tentativa);
+      ultimoErro = (e && e.name==="AbortError") ? new Error("tempo esgotado (60s)") : e;
+      if(tentativa<3) await sleep([2000,5000,10000][tentativa-1]||10000);
     }
   }
   throw ultimoErro;
@@ -314,49 +316,81 @@ function normalizarContrato(c){
   };
 }
 
-async function buscarContratacoes(f){
-  const mods = f.modalidade ? [Number(f.modalidade)] : MODALIDADES;
-  const tarefas = mods.map(mod => async () => {
-    const achados = [];
-    let totalApi = 0;
-    for(let pagina=1; pagina<=3; pagina++){
-      const q = new URLSearchParams({dataInicial:f.inicio, dataFinal:f.fim, codigoModalidadeContratacao:mod, pagina, tamanhoPagina:50});
-      if(f.uf) q.set("uf", f.uf);
-      const d = await getJSON(API + "/contratacoes/publicacao?" + q);
-      if(pagina===1) totalApi = d.totalRegistros||0;
-      (d.data||[]).forEach(c => achados.push(normalizarContratacao(c)));
-      if(!d.data || d.data.length<50 || pagina>=(d.totalPaginas||1)) break;
-    }
-    return {achados, totalApi};
-  });
-  // No máximo 3 modalidades por vez; falha numa não derruba as outras.
-  const resultados = await pool(tarefas, 3);
-  const achados = [];
-  let totalApi = 0, falhas = 0;
-  resultados.forEach(r => {
-    if(r.ok){ achados.push(...r.valor.achados); totalApi += r.valor.totalApi; }
-    else falhas++;
-  });
-  if(falhas === resultados.length) throw resultados[0].erro;
-  return {achados, totalApi, falhas};
+let estadoBusca = null; // {f, paginas:{mod:proxima}, totalApi, achados, falhas}
+async function paginaContratacao(f, mod, pagina){
+  const q = new URLSearchParams({dataInicial:f.inicio, dataFinal:f.fim, codigoModalidadeContratacao:mod, pagina, tamanhoPagina:50});
+  if(f.uf) q.set("uf", f.uf);
+  const d = await getJSON(API + "/contratacoes/publicacao?" + q);
+  return {itens:(d.data||[]).map(normalizarContratacao), total:d.totalRegistros||0, paginas:d.totalPaginas||0, qtd:(d.data||[]).length};
 }
-async function buscarContratos(f){
-  const achados = [];
-  let totalApi = 0, falhas = 0;
-  for(let pagina=1; pagina<=6; pagina++){
-    const q = new URLSearchParams({dataInicial:f.inicio, dataFinal:f.fim, pagina, tamanhoPagina:50});
+async function buscarContratacoes(f, aoProgresso){
+  const mods = f.modalidade ? [Number(f.modalidade)] : MODALIDADES;
+  estadoBusca = {f, tipo:"contratacoes", proxima:{}, totalApi:0, achados:[], falhas:0, mods};
+  let concluidas = 0;
+  const tarefas = mods.map(mod => async () => {
     try{
-      const d = await getJSON(API + "/contratos?" + q);
-      if(pagina===1) totalApi = d.totalRegistros||0;
-      (d.data||[]).forEach(c => achados.push(normalizarContrato(c)));
-      if(!d.data || d.data.length<50 || pagina>=(d.totalPaginas||1)) break;
-    }catch(e){
-      falhas++;
-      if(pagina===1 && !achados.length) throw e;
-      break;
+      status("loading", "Consultando " + (NOME_MOD[mod]||"modalidade "+mod) + "… (" + concluidas + " de " + mods.length + " modalidades)");
+      const r = await paginaContratacao(f, mod, 1);
+      estadoBusca.achados.push(...r.itens);
+      estadoBusca.totalApi += r.total;
+      estadoBusca.proxima[mod] = (r.qtd>=50 && r.paginas>1) ? 2 : 0;
+    }catch(e){ estadoBusca.falhas++; estadoBusca.proxima[mod]=0; }
+    concluidas++;
+    aoProgresso(estadoBusca, concluidas, mods.length);
+  });
+  await pool(tarefas, 3);
+  if(estadoBusca.falhas === mods.length) throw new Error("todas as modalidades falharam");
+  return estadoBusca;
+}
+async function buscarContratos(f, aoProgresso){
+  estadoBusca = {f, tipo:"contratos", proxima:{contratos:2}, totalApi:0, achados:[], falhas:0, mods:[]};
+  const q = new URLSearchParams({dataInicial:f.inicio, dataFinal:f.fim, pagina:1, tamanhoPagina:50});
+  const d = await getJSON(API + "/contratos?" + q);
+  estadoBusca.totalApi = d.totalRegistros||0;
+  estadoBusca.achados = (d.data||[]).map(normalizarContrato);
+  if(!d.data || d.data.length<50 || (d.totalPaginas||1)<=1) estadoBusca.proxima.contratos=0;
+  aoProgresso(estadoBusca, 1, 1);
+  return estadoBusca;
+}
+async function carregarMais(){
+  if(!estadoBusca) return;
+  const btn=$("mais"); btn.disabled=true; btn.textContent="Carregando…";
+  const {f} = estadoBusca;
+  try{
+    if(estadoBusca.tipo==="contratos"){
+      const pagina = estadoBusca.proxima.contratos;
+      if(pagina){
+        const q = new URLSearchParams({dataInicial:f.inicio, dataFinal:f.fim, pagina, tamanhoPagina:50});
+        const d = await getJSON(API + "/contratos?" + q);
+        estadoBusca.achados.push(...(d.data||[]).map(normalizarContrato));
+        estadoBusca.proxima.contratos = (d.data && d.data.length>=50 && pagina<(d.totalPaginas||1)) ? pagina+1 : 0;
+      }
+    }else{
+      const mods = estadoBusca.mods.filter(m=>estadoBusca.proxima[m]>0);
+      await pool(mods.map(mod=>async()=>{
+        try{
+          const pagina = estadoBusca.proxima[mod];
+          const r = await paginaContratacao(f, mod, pagina);
+          estadoBusca.achados.push(...r.itens);
+          estadoBusca.proxima[mod] = (r.qtd>=50 && pagina<r.paginas) ? pagina+1 : 0;
+        }catch(e){ estadoBusca.falhas++; estadoBusca.proxima[mod]=0; }
+      }),3);
     }
-  }
-  return {achados, totalApi, falhas};
+    mostrar(estadoBusca, true);
+  }catch(e){ toast("Falha ao carregar mais: " + e.message); }
+  btn.disabled=false; btn.textContent="Carregar mais resultados (páginas seguintes)";
+}
+function temMais(){ return estadoBusca && Object.values(estadoBusca.proxima).some(v=>v>0); }
+function mostrar(est, final){
+  const lista = ordenar(filtrar(est.achados, est.f));
+  render(lista);
+  $("mais").hidden = !temMais();
+  status(est.falhas && final ? "error" : "live",
+    "PNCP: " + est.totalApi.toLocaleString("pt-BR") + " registro(s) no período/modalidade; " +
+    est.achados.length + " lidos aqui, " + lista.length + " depois dos filtros de município/palavra/valor." +
+    (final && est.falhas ? " Atenção: " + est.falhas + " modalidade(s) falharam mesmo após tentar de novo — resultado parcial, toque em Buscar para completar." : "") +
+    (temMais() ? " Use “Carregar mais” para as páginas seguintes." : "") +
+    " Sinal de alerta não é prova.");
 }
 
 function filtrar(lista, f){
@@ -474,18 +508,18 @@ async function buscar(ev){
     inicio: $("f-inicio").value.replaceAll("-",""),
     fim: $("f-fim").value.replaceAll("-","")
   };
-  status("loading", "Consultando o PNCP…");
+  status("loading", "Consultando o PNCP… (a API está lenta; os resultados aparecem conforme cada modalidade responde)");
+  render([]); $("mais").hidden = true;
   try{
-    const {achados, totalApi, falhas} = tipo==="contratacoes" ? await buscarContratacoes(f) : await buscarContratos(f);
-    const lista = ordenar(filtrar(achados, f));
-    render(lista);
-    status(falhas ? "error" : "live", "PNCP respondeu: " + totalApi.toLocaleString("pt-BR") + " registro(s) no período/modalidade; " +
-      achados.length + " lidos aqui, " + lista.length + " depois dos filtros de município/palavra/valor." +
-      (falhas ? " Atenção: parte da busca falhou mesmo após tentar de novo — resultado parcial, toque em Buscar para completar." : "") +
-      " Sinal de alerta não é prova.");
+    const aoProgresso = (est, feitas, total) => {
+      mostrar(est, false);
+      if(feitas < total) status("loading", "Consultando o PNCP… " + feitas + " de " + total + " modalidades respondidas, " + est.achados.length + " registro(s) já na tela.");
+    };
+    const est = tipo==="contratacoes" ? await buscarContratacoes(f, aoProgresso) : await buscarContratos(f, aoProgresso);
+    mostrar(est, true);
   }catch(e){
-    render([]);
-    status("error", "Não consegui falar com o PNCP (" + e.message + "), mesmo tentando 3 vezes. Pode ser conexão do celular ou instabilidade da API. Toque em “Buscar no PNCP” de novo; se repetir, reduza o período ou escolha uma modalidade só.");
+    if(!(estadoBusca && estadoBusca.achados.length)) render([]);
+    status("error", "Não consegui falar com o PNCP (" + e.message + "), mesmo tentando 3 vezes com espera. A API está lenta/instável hoje. Toque em “Buscar no PNCP” de novo; se repetir, reduza o período ou escolha uma modalidade só.");
   }finally{
     btn.disabled = false; btn.textContent = "Buscar no PNCP";
   }
@@ -506,6 +540,7 @@ function setTipo(t){
   $("f-fim").value = hoje.toISOString().slice(0,10);
   $("f-inicio").value = ini.toISOString().slice(0,10);
   $("filters").addEventListener("submit", buscar);
+  $("mais").addEventListener("click", carregarMais);
   $("f-ordenacao").addEventListener("change", ()=>{ if(itens.length) render(ordenar(itens)); });
   $("tab-contratacoes").addEventListener("click", ()=>setTipo("contratacoes"));
   $("tab-contratos").addEventListener("click", ()=>setTipo("contratos"));
