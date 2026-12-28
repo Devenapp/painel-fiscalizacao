@@ -237,13 +237,13 @@ function diasUteis(inicio, fim){
 function alertasContratacao(c){
   const a = [];
   const mod = c.modalidadeId;
-  if(mod===9) a.push({t:"Inexigibilidade (sem licitação)", crit:true});
-  if(mod===8) a.push({t:"Dispensa de licitação", crit:true});
+  if(mod===9) a.push({t:"Inexigibilidade (sem licitação)", crit:true, k:0});
+  if(mod===8) a.push({t:"Dispensa de licitação", crit:true, k:0});
   if(mod===12) a.push({t:"Credenciamento"});
-  if(mod===14) a.push({t:"Inaplicabilidade da licitação", crit:true});
+  if(mod===14) a.push({t:"Inaplicabilidade da licitação", crit:true, k:0});
   const v = c.valorTotalEstimado || c.valorTotalHomologado || 0;
-  if(v>=5000000) a.push({t:"Valor muito alto (≥ R$ 5 mi)", crit:true});
-  else if(v>=1000000) a.push({t:"Valor alto (≥ R$ 1 mi)"});
+  if(v>=5000000) a.push({t:"Valor muito alto (≥ R$ 5 mi)", crit:true, k:1});
+  else if(v>=1000000) a.push({t:"Valor alto (≥ R$ 1 mi)", k:1});
   if(c.dataPublicacaoPncp && c.dataEncerramentoProposta){
     const dias = diasUteis(c.dataPublicacaoPncp, c.dataEncerramentoProposta);
     // Pregão, concorrência, leilão e diálogo competitivo: mínimo de
@@ -251,21 +251,21 @@ function alertasContratacao(c){
     // úteis (IN SEGES 67/2021). Inexigibilidade, inaplicabilidade e
     // credenciamento não têm disputa: sem alerta de prazo.
     if([1,2,3,4,5,6,7,13].includes(mod) && dias < 8)
-      a.push({t:"Prazo abaixo do mínimo legal (art. 55): " + dias + " dia(s) úteis entre publicação e encerramento", crit:true});
+      a.push({t:"Prazo abaixo do mínimo legal (art. 55): " + dias + " dia(s) úteis entre publicação e encerramento", crit:true, k:2});
     else if(mod===8 && dias < 3)
-      a.push({t:"Prazo abaixo do mínimo legal (IN SEGES 67/2021): " + dias + " dia(s) úteis entre publicação e encerramento", crit:true});
+      a.push({t:"Prazo abaixo do mínimo legal (IN SEGES 67/2021): " + dias + " dia(s) úteis entre publicação e encerramento", crit:true, k:2});
   }
-  if(/ades[aã]o|ata de registro/i.test(c.objetoCompra||"")) a.push({t:"Objeto cita adesão/ata de registro", crit:true});
+  if(/ades[aã]o|ata de registro/i.test(c.objetoCompra||"")) a.push({t:"Objeto cita adesão/ata de registro", crit:true, k:3});
   if(c.srp) a.push({t:"Registro de preços (SRP)"});
   return a;
 }
 function alertasContrato(c){
   const a = [];
-  if(c.frutoAdesao) a.push({t:"Fruto de adesão a ata", crit:true});
+  if(c.frutoAdesao) a.push({t:"Fruto de adesão a ata", crit:true, k:3});
   const v = c.valorGlobal || c.valorInicial || 0;
-  if(v>=5000000) a.push({t:"Valor muito alto (≥ R$ 5 mi)", crit:true});
-  else if(v>=1000000) a.push({t:"Valor alto (≥ R$ 1 mi)"});
-  if(/ades[aã]o|ata de registro/i.test(c.objetoContrato||"")) a.push({t:"Objeto cita adesão/ata de registro", crit:true});
+  if(v>=5000000) a.push({t:"Valor muito alto (≥ R$ 5 mi)", crit:true, k:1});
+  else if(v>=1000000) a.push({t:"Valor alto (≥ R$ 1 mi)", k:1});
+  if(/ades[aã]o|ata de registro/i.test(c.objetoContrato||"")) a.push({t:"Objeto cita adesão/ata de registro", crit:true, k:3});
   return a;
 }
 
@@ -417,6 +417,15 @@ function render(lista){
   document.querySelectorAll("[data-abrir]").forEach(b => b.addEventListener("click", () => abrirCaso(itens[Number(b.dataset.abrir)])));
 }
 
+// Checklist de 13 alertas (colunas W–AI da planilha). A busca marca
+// automaticamente 1–4 (sem disputa, valor, prazo, adesão); 5–13 são
+// curadoria manual na apuração e nascem NÃO. SRP/credenciamento são
+// contexto e não marcam alerta sozinhos.
+function checklist(i){
+  const m = Array(13).fill("NÃO");
+  i.alertas.forEach(a => { if(a.k!=null) m[a.k] = "SIM"; });
+  return m;
+}
 function linhaPlanilha(i){
   const hoje = new Date();
   const id = "RJ-" + hoje.getFullYear() + "-" + String(hoje.getMonth()+1).padStart(2,"0") + String(hoje.getDate()).padStart(2,"0") + "-" + Math.floor(100+Math.random()*900);
@@ -432,9 +441,10 @@ function linhaPlanilha(i){
     i.sessao ? i.sessao.slice(0,10) : "",
     i.assinatura ? i.assinatura.slice(0,10) : "",
     i.vigenciaFim ? i.vigenciaFim.slice(0,10) : "",
-    String(i.alertas.length),
+    '=COUNTIF(INDIRECT("W"&ROW()&":AI"&ROW());"SIM")',
     i.valor ? String(i.valor).replace(".",",") : "",
-    "Em triagem", "Acompanhar", "Luã", i.link, obs, "", ""
+    "Em triagem", "Acompanhar", "Luã", i.link, obs, "", "",
+    ...checklist(i)
   ];
   return cols.map(c => (c??"").toString().replace(/[\t\r\n]+/g," ")).join("\t");
 }
@@ -445,7 +455,7 @@ async function abrirCaso(i){
   try{ await navigator.clipboard.writeText(linha); copiou = true; }catch(e){}
   window.open(PLANILHA, "_blank", "noopener");
   if(copiou){
-    toast("Linha do caso copiada. Na planilha, clique na primeira célula vazia da coluna A (aba Casos) e cole (Ctrl+V). A automação cria pasta e dossiê em até 5 minutos.");
+    toast("Linha do caso copiada. Na planilha, clique na primeira célula vazia da coluna A (aba Casos) e cole (Ctrl+V) — a linha já traz os alertas automáticos marcados no checklist (colunas W–AI) e a pontuação por fórmula. A automação cria pasta e dossiê em até 5 minutos.");
   }else{
     toast("Não consegui copiar automaticamente. Copie a linha da caixa que vai abrir e cole na primeira linha vazia da aba Casos.");
     prompt("Copie esta linha (Ctrl+C) e cole na aba Casos da planilha:", linha);

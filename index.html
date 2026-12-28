@@ -138,6 +138,7 @@ button{font:inherit;color:inherit;cursor:pointer}
 .facts dd{margin:2px 0 0;overflow-wrap:anywhere}
 .acts{display:flex;flex-wrap:wrap;gap:8px}
 .acts .btn{justify-content:center;flex:1 1 180px}
+.checks{display:flex;flex-wrap:wrap;gap:5px}.check{font-size:11.5px;border-radius:999px;padding:2px 8px;background:var(--crit-bg);color:var(--crit);font-weight:600}.checks-h{font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:var(--ink2)}
 .nodoc{padding:10px 12px;border-radius:8px;background:var(--warn-bg);color:var(--warn)}
 @media (max-width:420px){.facts{grid-template-columns:minmax(0,1fr)}}
 #tip{position:fixed;z-index:50;pointer-events:none;background:var(--ink);color:var(--bg);padding:6px 9px;border-radius:6px;font-size:12px;max-width:260px;display:none}
@@ -281,15 +282,25 @@ function toCases(rows){
   if(!rows.length)return [];
   var idx={},hd=rows[0].map(norm);
   Object.keys(FIELDS).forEach(function(k){idx[k]=hd.indexOf(FIELDS[k])});
+  // Checklist de 13 alertas: colunas "Alerta NN — ..." (W–AI). O rótulo
+  // exibido é o cabeçalho sem o prefixo; marcado = SIM.
+  var chkIdx=[];
+  rows[0].forEach(function(hh,i){ if(/^alerta \d+/.test(norm(hh))) chkIdx.push({i:i,label:String(hh).replace(/^Alerta\s*\d+\s*[—-]\s*/i,'').trim()}) });
   function g(r,k){return idx[k]>=0?String(r[idx[k]]||'').trim():''}
   var out=[];
   for(var i=1;i<rows.length;i++){var r=rows[i];
     if(!g(r,'id')&&!g(r,'orgao'))continue;
     var st=g(r,'status'); if(!st)st='Em triagem';
+    var marcados=chkIdx.filter(function(c){return norm(r[c.i])==='sim'}).map(function(c){return c.label});
+    var notaColuna=Math.max(0,Math.min(MAXAL,Math.round(num(g(r,'alertas')))));
+    // Com checklist preenchido, a nota é a contagem de SIMs (igual à
+    // fórmula da coluna N); sem nenhum SIM, mantém o valor antigo da
+    // coluna para não zerar linhas legadas/fotografia de exemplo.
+    var nota=marcados.length?marcados.length:notaColuna;
     out.push({id:g(r,'id'),ex:norm(g(r,'ex'))==='sim',orgao:g(r,'orgao')||'Sem órgão',esfera:g(r,'esfera'),municipio:g(r,'municipio')||'Sem município',
       proc:g(r,'proc'),mod:g(r,'mod'),objeto:g(r,'objeto'),valor:num(g(r,'valor')),fase:g(r,'fase'),
       sessao:dt(g(r,'sessao')),assin:dt(g(r,'assin')),vig:dt(g(r,'vig')),
-      alertas:Math.max(0,Math.min(MAXAL,Math.round(num(g(r,'alertas'))))),risco:num(g(r,'risco')),
+      alertas:nota,marcados:marcados,risco:num(g(r,'risco')),
       status:st,arq:norm(st)==='arquivado',enc:g(r,'enc'),resp:g(r,'resp'),link:g(r,'link'),pasta:g(r,'pasta'),dossie:g(r,'dossie')})}
   return out}
 
@@ -442,6 +453,10 @@ function openCase(c){
     h('div',{class:'hd'},h('div',{},h('h3',{text:c.orgao}),h('div',{class:'muted',text:[c.id,c.proc].filter(Boolean).join(' · ')}),c.ex?h('span',{class:'tag ex',text:'exemplo'}):null),close),
     h('div',{},h('span',{class:'pill sev-'+s},h('span',{class:'num',text:c.alertas+'/'+MAXAL}),'gravidade '+SEVN[s].toLowerCase())),
     h('div',{text:c.objeto}),
+    h('div',{},h('div',{class:'checks-h',text:'Alertas marcados ('+c.alertas+'/'+MAXAL+')'}),
+      (c.marcados&&c.marcados.length)
+        ? h('div',{class:'checks',style:'margin-top:6px'},c.marcados.map(function(m){return h('span',{class:'check',text:m})}))
+        : h('p',{class:'muted',style:'margin:6px 0 0;font-size:12.5px',text:c.alertas?'Checklist ainda não preenchido na planilha (colunas W–AI); a nota vem do valor registrado na coluna N.':'Nenhum alerta marcado no checklist.'})),
     h('dl',{class:'facts'},f('Valor estimado',c.valor?brlFull(c.valor):''),f('Valor em risco',c.risco?brlFull(c.risco):''),f('Fase',c.fase),f('Status do dossiê',c.status),f('Encaminhamento',c.enc),f('Responsável',c.resp),f('Município',c.municipio),f('Datas',datas)),
     acts,
     dos?null:h('div',{class:'nodoc',text:'Este caso ainda não tem dossiê ligado. Na planilha, abra o menu Fiscalização e use "Criar pasta e dossiê dos casos novos".'}),
